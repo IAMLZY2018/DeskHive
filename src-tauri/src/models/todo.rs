@@ -18,6 +18,8 @@ pub struct Todo {
     pub group_id: String, // 所属分组ID
     #[serde(default)] // 为了兼容旧数据，设为默认值
     pub priority: i32, // 优先级：0=普通，1=重要
+    #[serde(default)] // 为了兼容旧数据，设为默认值
+    pub parent_id: Option<String>, // 父任务ID，可选，用于子任务/子步骤
 }
 
 // 默认分组ID
@@ -35,7 +37,6 @@ pub struct TodoData {
     pub pending_todos: Vec<Todo>,
     pub completed_todos: Vec<Todo>,
 }
-
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct TodoGroup {

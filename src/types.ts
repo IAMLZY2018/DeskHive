@@ -9,6 +9,11 @@ export interface Todo {
   groupId: string; // 所属分组ID
   priority: number; // 优先级：0=普通，1=重要
   color?: string; // 小圆点颜色，可选（已弃用，由优先级决定）
+  parentId?: string; // 父任务ID，可选，用于子任务/子步骤
+}
+
+export interface TodoNode extends Todo {
+  children: TodoNode[]; // 子任务数组
 }
 
 export interface TodoGroup {

@@ -63,7 +63,7 @@
         <!-- 未分组的任务 - 直接显示 -->
         <div v-if="getGroupTodos('default', false).length > 0" class="default-tasks">
           <TodoList
-            :todos="getGroupTodos('default', false)"
+             :todos="convertToTree(getGroupTodos('default', false))"
             :show-border="false"
             :priority-color="priorityColor"
             @toggle="(index) => toggleTodo('default', index)"
@@ -122,7 +122,7 @@
             </div>
             <div v-show="!isCompletedCollapsed" class="group-content">
               <TodoList
-                :todos="allCompletedTodos"
+                 :todos="convertToTree(allCompletedTodos)"
                 :is-completed-list="true"
                 :priority-color="priorityColor"
                 :show-border="true"
@@ -206,7 +206,7 @@
 import { ref, computed, onMounted, onUnmounted, provide, nextTick } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { Todo, TodoGroup, DateInfo } from './types';
+import type { Todo, TodoNode, TodoGroup, DateInfo } from './types';
 import EmptyState from './components/EmptyState.vue';
 import AllCompletedState from './components/AllCompletedState.vue';
 import TodoGroupComponent from './components/TodoGroup.vue';
@@ -307,6 +307,56 @@ function generateUniqueId(): string {
     const v = c == 'x' ? r : (r & 0x3 | 0x8);
     return v.toString(16);
   });
+}
+
+import { convertToTree } from './utils/tree';
+
+// 递归设置任务及其所有子任务的完成状态
+function setTaskAndChildrenCompleted(taskId: string, completed: boolean) {
+  const taskIndex = todos.value.findIndex(t => t.id === taskId);
+  if (taskIndex !== -1) {
+    todos.value[taskIndex].completed = completed;
+    if (completed) {
+      todos.value[taskIndex].completedAt = Math.floor(Date.now() / 1000);
+    } else {
+      todos.value[taskIndex].completedAt = undefined;
+    }
+    
+    // 递归设置所有子任务的完成状态
+    const childTasks = todos.value.filter(t => t.parentId === taskId);
+    childTasks.forEach(child => {
+      setTaskAndChildrenCompleted(child.id, completed);
+    });
+  }
+}
+
+// 设置任务的父ID（用于缩进/取消缩进）
+function setTaskParentId(taskId: string, parentId: string | null) {
+  const taskIndex = todos.value.findIndex(t => t.id === taskId);
+  if (taskIndex !== -1) {
+    todos.value[taskIndex].parentId = parentId || undefined;
+    
+    // 如果设置了新的父ID，确保父任务在同一个分组
+    if (parentId) {
+      const parentIndex = todos.value.findIndex(t => t.id === parentId);
+      if (parentIndex !== -1) {
+        todos.value[taskIndex].groupId = todos.value[parentIndex].groupId;
+      }
+    }
+  }
+}
+
+// 获取任务的所有祖先ID
+function getTaskAncestors(taskId: string): string[] {
+  const ancestors: string[] = [];
+  let currentTask = todos.value.find(t => t.id === taskId);
+  
+  while (currentTask && currentTask.parentId) {
+    ancestors.push(currentTask.parentId);
+    currentTask = todos.value.find(t => t.id === currentTask!.parentId);
+  }
+  
+  return ancestors;
 }
 
 // 初始化默认分组

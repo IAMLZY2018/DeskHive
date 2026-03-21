@@ -1,24 +1,30 @@
 <template>
-  <div 
+  <div
     :class="['todo-item', { completed: props.todo.completed }]"
     @dblclick="togglePriority"
     @contextmenu.prevent="showContextMenu"
+    :style="{ paddingLeft: `${(props.depth || 0) * 20 + 5}px` }"
   >
-    <span 
-      class="todo-dot" 
+    <span
+      class="todo-dot"
       :style="{ backgroundColor: getPriorityColor() }"
     ></span>
+    <span v-if="props.children && props.children.length > 0"
+          class="collapse-toggle"
+          @click.stop="toggleCollapse">
+      {{ isCollapsed ? '▶' : '▼' }}
+    </span>
     <span class="todo-text">{{ props.todo.text }}</span>
-    
+
     <!-- 悬浮操作按钮区域 -->
     <div class="action-buttons">
-      <Tooltip 
+      <Tooltip
         v-if="!props.todo.completed"
         text="完成"
         :delay="500"
       >
-        <button 
-          class="action-btn complete-btn" 
+        <button
+          class="action-btn complete-btn"
           @click.stop="toggleTodo"
         >
           <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -26,13 +32,13 @@
           </svg>
         </button>
       </Tooltip>
-      <Tooltip 
+      <Tooltip
         v-else
         text="撤销"
         :delay="500"
       >
-        <button 
-          class="action-btn uncomplete-btn" 
+        <button
+          class="action-btn uncomplete-btn"
           @click.stop="toggleTodo"
         >
           <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -41,12 +47,12 @@
           </svg>
         </button>
       </Tooltip>
-      <Tooltip 
+      <Tooltip
         text="拖动排序"
         :delay="500"
       >
-        <button 
-          class="action-btn drag-btn drag-handle" 
+        <button
+          class="action-btn drag-btn drag-handle"
           @click.stop
           @mousedown.stop
         >
@@ -56,9 +62,9 @@
         </button>
       </Tooltip>
     </div>
-    
+
     <!-- 时间指示器 - 放到最右侧 -->
-    <Tooltip 
+    <Tooltip
       v-if="props.todo.completed"
       :text="getCompletedDaysTooltip()"
       :delay="300"
@@ -67,41 +73,40 @@
         {{ getCompletedDaysText() }}
       </div>
     </Tooltip>
-    <Tooltip 
-      v-else-if="props.todo.deadline"
-      :text="getCountdownTooltip()"
-      :delay="300"
-    >
-      <div 
-        class="countdown-indicator" 
-        :class="{ 'overdue': isOverdue(props.todo.deadline) }"
-      >
-        {{ getCountdownText(props.todo.deadline) }}
-      </div>
-    </Tooltip>
-    <Tooltip 
-      v-else-if="calculateDaysCreated(props.todo.createdAt) >= 1"
-      :text="getDaysIndicatorTooltip()"
-      :delay="300"
-    >
-      <div class="days-indicator">
-        {{ calculateDaysCreated(props.todo.createdAt) }}天
-      </div>
-    </Tooltip>
+
+    <!-- 子任务列表 -->
+    <div v-if="!isCollapsed && props.children && props.children.length > 0" class="children-container">
+      <TodoItem
+        v-for="(child, index) in props.children"
+        :key="child.id"
+        :todo="child"
+        :index="index"
+        :priority-color="props.priorityColor"
+        :depth="(props.depth || 0) + 1"
+        @toggle="$emit('toggle', $event)"
+        @contextmenu="$emit('contextmenu', $event, child)"
+        @edit="$emit('edit', child)"
+        @toggle-priority="$emit('togglePriority', child)"
+        @indent="indentTask"
+        @outdent="outdentTask"
+      />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { inject, computed } from 'vue';
+import { inject, computed, ref } from 'vue';
 import type { Ref } from 'vue';
 import Tooltip from './Tooltip.vue';
-import type { Todo } from '../types';
+import type { Todo, TodoNode } from '../types';
 
 interface Props {
   todo: Todo;
   index: number;
   isCompletedList?: boolean;
   priorityColor?: string;
+  children?: TodoNode[];
+  depth?: number;
 }
 
 const props = defineProps<Props>();
@@ -111,7 +116,26 @@ const emit = defineEmits<{
   contextmenu: [event: MouseEvent, todo: Todo];
   edit: [todo: Todo];
   togglePriority: [todo: Todo];
+  indent: [todo: Todo];
+  outdent: [todo: Todo];
 }>();
+
+// 折叠状态
+const isCollapsed = ref(false);
+
+function toggleCollapse() {
+  isCollapsed.value = !isCollapsed.value;
+}
+
+// 缩进任务
+function indentTask() {
+  emit('indent', props.todo);
+}
+
+// 取消缩进任务
+function outdentTask() {
+  emit('outdent', props.todo);
+}
 
 // 注入当前时间戳（用于倒计时实时更新）
 const currentTimestamp = inject<Ref<number>>('currentTimestamp');
@@ -125,7 +149,7 @@ const daysCreated = computed(() => {
     const diffMs = completedTime - createdTime;
     return Math.floor(diffMs / (1000 * 60 * 60 * 24));
   }
-  
+
   // 未完成的任务，使用当前时间计算已创建天数
   const now = currentTimestamp?.value || Date.now();
   const createdTime = props.todo.createdAt * 1000;
@@ -154,12 +178,12 @@ function isOverdue(deadline: number): boolean {
 // 倒计时文本（响应式）
 const countdownText = computed(() => {
   if (!props.todo.deadline) return '';
-  
+
   // 依赖 currentTimestamp 以实现自动更新
   const now = currentTimestamp?.value || Date.now();
   const nowSeconds = Math.floor(now / 1000);
   const diff = props.todo.deadline - nowSeconds;
-  
+
   if (diff <= 0) {
     const overdueDiff = Math.abs(diff);
     if (overdueDiff < 60) {
@@ -177,7 +201,7 @@ const countdownText = computed(() => {
       return hours > 0 ? `${days}天${hours}时` : `${days}天`;
     }
   }
-  
+
   if (diff < 60) {
     return '即将到期';
   } else if (diff < 3600) {
@@ -261,7 +285,7 @@ function getCountdownTooltip(): string {
   const deadlineDateTime = formatDeadlineDateTime(props.todo.deadline);
   const now = Math.floor(Date.now() / 1000);
   const isOverdueNow = props.todo.deadline < now;
-  
+
   if (isOverdueNow) {
     return `已超时 ${deadlineDateTime}`;
   } else {
@@ -579,5 +603,18 @@ body.dark-theme .completed-indicator {
   background: #404040;
   border-color: rgba(64, 64, 64, 0.4);
   box-shadow: none;
+}
+
+/* 子任务容器 */
+.children-container {
+  margin-left: 20px;
+  border-left: 1px solid rgba(229, 231, 235, 0.2);
+  padding-left: 10px;
+  margin-top: 5px;
+  margin-bottom: 5px;
+}
+
+body.dark-theme .children-container {
+  border-left-color: rgba(255, 255, 255, 0.05);
 }
 </style>

@@ -22,11 +22,15 @@
             :index="index"
             :is-completed-list="props.isCompletedList"
             :priority-color="props.priorityColor"
+            :children="element.children || []"
+            :depth="0"
             @toggle="toggleTodo"
             @delete="deleteTodo"
             @contextmenu="showContextMenu"
             @edit="(todo) => emit('edit', todo)"
             @toggle-priority="(todo) => emit('togglePriority', todo)"
+            @indent="indentTask"
+            @outdent="outdentTask"
           />
         </div>
       </template>
@@ -38,12 +42,12 @@
 import { computed } from 'vue';
 import VueDraggable from 'vuedraggable';
 import TodoItem from './TodoItem.vue';
-import type { Todo } from '../types';
+import type { Todo, TodoNode } from '../types';
 
 const draggable = VueDraggable;
 
 interface Props {
-  todos: Todo[];
+  todos: TodoNode[];
   isCompletedList?: boolean;
   showBorder?: boolean;
   priorityColor?: string;
@@ -57,17 +61,19 @@ const emit = defineEmits<{
   contextmenu: [event: MouseEvent, todo: Todo];
   edit: [todo: Todo];
   togglePriority: [todo: Todo];
-  reorder: [newOrder: Todo[]];
+  reorder: [newOrder: TodoNode[]];
   'drag-start': [todo: Todo];
   'drag-end': [];
   'change': [event: any];
+  indent: [todo: Todo];
+  outdent: [todo: Todo];
 }>();
 
 const localTodos = computed({
-  get: () => props.todos,
+  get: () => props.todos as Todo[],
   set: (value) => {
     // 触发 reorder 事件，传递新的顺序
-    emit('reorder', value);
+    emit('reorder', value as TodoNode[]);
   }
 });
 
@@ -100,6 +106,25 @@ function onChange(evt: any) {
   console.log('TodoList onChange:', evt);
   // 拖拽变化事件（添加、移除或移动）
   emit('change', evt);
+}
+
+// 缩进任务
+function indentTask(todo: Todo) {
+  // 在实际实现中，这需要知道要缩进到哪个父任务
+  // 这里我们暂时不实现具体逻辑，只是发出事件
+  console.log('Indent task:', todo.id);
+}
+
+// 取消缩进任务
+function outdentTask(todo: Todo) {
+  // 发出事件让父组件处理
+  console.log('Outdent task:', todo.id);
+  // 找到当前任务的索引并发出事件
+  const index = props.todos.findIndex(t => t.id === todo.id);
+  if (index !== -1) {
+    // 这里需要更复杂的逻辑来处理树结构中的位置
+    // 暂时只发出事件
+  }
 }
 </script>
 

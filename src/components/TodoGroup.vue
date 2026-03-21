@@ -38,7 +38,7 @@
     
     <div v-show="!group.collapsed" class="group-content">
       <TodoList
-        :todos="todos"
+         :todos="convertToTree(todos)"
         :show-border="true"
         :priority-color="props.priorityColor"
         @toggle="(index) => emit('toggle-todo', index)"
@@ -62,7 +62,8 @@
 import { computed, ref } from 'vue';
 import TodoList from './TodoList.vue';
 import Tooltip from './Tooltip.vue';
-import type { TodoGroup, Todo } from '../types';
+import type { TodoGroup, Todo, TodoNode } from '../types';
+import { convertToTree } from '../utils/tree';
 
 interface Props {
   group: TodoGroup;
