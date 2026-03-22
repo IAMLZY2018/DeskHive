@@ -1,107 +1,126 @@
 <template>
-  <div 
-    :class="['todo-item', { completed: props.todo.completed }]"
-    @dblclick="togglePriority"
-    @contextmenu.prevent="showContextMenu"
-  >
-    <span 
-      class="todo-dot" 
-      :style="{ backgroundColor: getPriorityColor() }"
-    ></span>
-    <span class="todo-text">{{ props.todo.text }}</span>
-    
-    <!-- 悬浮操作按钮区域 -->
-    <div class="action-buttons">
-      <Tooltip 
-        v-if="!props.todo.completed"
-        text="完成"
-        :delay="500"
-      >
-        <button 
-          class="action-btn complete-btn" 
-          @click.stop="toggleTodo"
+  <div class="todo-node-wrapper">
+    <!-- 任务内容行 -->
+    <div
+      class="todo-item-row"
+      :style="{
+        marginLeft: (props.depth || 0) * 24 + 'px',
+        width: `calc(100% - ${(props.depth || 0) * 24}px)`
+      }"
+      :class="{ completed: props.todo.completed }"
+      @dblclick="togglePriority"
+      @contextmenu.prevent="showContextMenu"
+    >
+      <span
+        class="todo-dot"
+        :style="{ backgroundColor: getPriorityColor() }"
+      ></span>
+      <span v-if="props.children && props.children.length > 0"
+            class="collapse-toggle"
+            @click.stop="toggleCollapse">
+        {{ isCollapsed ? '▶' : '▼' }}
+      </span>
+      <span class="indent-spacer" v-else-if="props.depth && props.depth > 0">
+      </span>
+      <span class="todo-text">{{ props.todo.text }}</span>
+
+      <!-- 悬浮操作按钮区域 -->
+      <div class="action-buttons">
+        <Tooltip
+          v-if="!props.todo.completed"
+          text="完成"
+          :delay="500"
         >
-          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M20 6L9 17L4 12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-      </Tooltip>
-      <Tooltip 
-        v-else
-        text="撤销"
-        :delay="500"
-      >
-        <button 
-          class="action-btn uncomplete-btn" 
-          @click.stop="toggleTodo"
+          <button
+            class="action-btn complete-btn"
+            @click.stop="toggleTodo"
+          >
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M20 6L9 17L4 12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </Tooltip>
+        <Tooltip
+          v-else
+          text="撤销"
+          :delay="500"
         >
-          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M3 12C3 16.9706 7.02944 21 12 21C16.9706 21 21 16.9706 21 12C21 7.02944 16.9706 3 12 3C9.5 3 7.25 4.1 5.75 5.85" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            <path d="M3 3V8H8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-      </Tooltip>
-      <Tooltip 
-        text="拖动排序"
-        :delay="500"
-      >
-        <button 
-          class="action-btn drag-btn drag-handle" 
-          @click.stop
-          @mousedown.stop
+          <button
+            class="action-btn uncomplete-btn"
+            @click.stop="toggleTodo"
+          >
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M3 12C3 16.9706 7.02944 21 12 21C16.9706 21 21 16.9706 21 12C21 7.02944 16.9706 3 12 3C9.5 3 7.25 4.1 5.75 5.85" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <path d="M3 3V8H8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </Tooltip>
+        <Tooltip
+          text="拖动排序"
+          :delay="500"
         >
-          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M8 6H16M8 12H16M8 18H16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          </svg>
-        </button>
+          <button
+            class="action-btn drag-btn drag-handle"
+            @click.stop
+            @mousedown.stop
+          >
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M8 6H16M8 12H16M8 18H16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </Tooltip>
+      </div>
+
+      <!-- 时间指示器 - 放到最右侧 -->
+      <Tooltip
+        v-if="props.todo.completed"
+        :text="getCompletedDaysTooltip()"
+        :delay="300"
+      >
+        <div class="completed-indicator">
+          {{ getCompletedDaysText() }}
+        </div>
       </Tooltip>
     </div>
-    
-    <!-- 时间指示器 - 放到最右侧 -->
-    <Tooltip 
-      v-if="props.todo.completed"
-      :text="getCompletedDaysTooltip()"
-      :delay="300"
-    >
-      <div class="completed-indicator">
-        {{ getCompletedDaysText() }}
-      </div>
-    </Tooltip>
-    <Tooltip 
-      v-else-if="props.todo.deadline"
-      :text="getCountdownTooltip()"
-      :delay="300"
-    >
-      <div 
-        class="countdown-indicator" 
-        :class="{ 'overdue': isOverdue(props.todo.deadline) }"
-      >
-        {{ getCountdownText(props.todo.deadline) }}
-      </div>
-    </Tooltip>
-    <Tooltip 
-      v-else-if="calculateDaysCreated(props.todo.createdAt) >= 1"
-      :text="getDaysIndicatorTooltip()"
-      :delay="300"
-    >
-      <div class="days-indicator">
-        {{ calculateDaysCreated(props.todo.createdAt) }}天
-      </div>
-    </Tooltip>
+
+    <!-- 子任务列表 -->
+    <div v-if="!isCollapsed && props.children && props.children.length > 0" class="children-list">
+      <TodoItem
+        v-for="(child, index) in props.children"
+        :key="child.id"
+        :todo="child"
+        :index="index"
+        :priority-color="props.priorityColor"
+        :depth="(props.depth || 0) + 1"
+        @toggle="$emit('toggle', $event)"
+        @contextmenu="$emit('contextmenu', $event, child)"
+        @edit="$emit('edit', child)"
+        @toggle-priority="$emit('togglePriority', child)"
+        @indent="indentTask"
+        @outdent="outdentTask"
+      />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { inject, computed } from 'vue';
+import { inject, computed, ref } from 'vue';
 import type { Ref } from 'vue';
 import Tooltip from './Tooltip.vue';
-import type { Todo } from '../types';
+import type { Todo, TodoNode } from '../types';
+
+// 声明全局变量（从App.vue传递过来）
+declare const todos: { value: any[] };
+declare const setTaskParentId: (id: string, parentId: string | undefined) => void;
+declare const saveTodoData: () => void;
 
 interface Props {
   todo: Todo;
   index: number;
   isCompletedList?: boolean;
   priorityColor?: string;
+  children?: TodoNode[];
+  depth?: number;
 }
 
 const props = defineProps<Props>();
@@ -111,7 +130,50 @@ const emit = defineEmits<{
   contextmenu: [event: MouseEvent, todo: Todo];
   edit: [todo: Todo];
   togglePriority: [todo: Todo];
+  indent: [todo: Todo];
+  outdent: [todo: Todo];
 }>();
+
+// 折叠状态
+const isCollapsed = ref(false);
+
+function toggleCollapse() {
+  isCollapsed.value = !isCollapsed.value;
+}
+
+// 缩进任务
+function indentTask() {
+  // 找到当前任务的父任务（如果有的话）
+  const currentParentId = props.todo.parentId;
+  
+  // 如果已经有父任务，尝试找到父任务的父任务作为新的父任务
+  if (currentParentId) {
+    const parentTodo = todos.value.find(t => t.id === currentParentId);
+    if (parentTodo && parentTodo.parentId) {
+      setTaskParentId(props.todo.id, parentTodo.parentId);
+    }
+  } else {
+    // 如果没有父任务，需要选择一个合适的父任务
+    // 这里可以实现选择父任务的逻辑，暂时先不实现
+    console.log('需要选择父任务');
+  }
+  saveTodoData();
+}
+
+// 取消缩进任务
+function outdentTask() {
+  // 获取当前任务的父任务ID
+  const currentParentId = props.todo.parentId;
+  if (!currentParentId) return; // 已经是最顶层
+  
+  // 获取父任务
+  const parentTodo = todos.value.find(t => t.id === currentParentId);
+  if (!parentTodo) return;
+  
+  // 将当前任务的父ID设置为父任务的父ID（即提升一级）
+  setTaskParentId(props.todo.id, parentTodo.parentId || undefined);
+  saveTodoData();
+}
 
 // 注入当前时间戳（用于倒计时实时更新）
 const currentTimestamp = inject<Ref<number>>('currentTimestamp');
@@ -125,7 +187,7 @@ const daysCreated = computed(() => {
     const diffMs = completedTime - createdTime;
     return Math.floor(diffMs / (1000 * 60 * 60 * 24));
   }
-  
+
   // 未完成的任务，使用当前时间计算已创建天数
   const now = currentTimestamp?.value || Date.now();
   const createdTime = props.todo.createdAt * 1000;
@@ -154,12 +216,12 @@ function isOverdue(deadline: number): boolean {
 // 倒计时文本（响应式）
 const countdownText = computed(() => {
   if (!props.todo.deadline) return '';
-  
+
   // 依赖 currentTimestamp 以实现自动更新
   const now = currentTimestamp?.value || Date.now();
   const nowSeconds = Math.floor(now / 1000);
   const diff = props.todo.deadline - nowSeconds;
-  
+
   if (diff <= 0) {
     const overdueDiff = Math.abs(diff);
     if (overdueDiff < 60) {
@@ -177,7 +239,7 @@ const countdownText = computed(() => {
       return hours > 0 ? `${days}天${hours}时` : `${days}天`;
     }
   }
-  
+
   if (diff < 60) {
     return '即将到期';
   } else if (diff < 3600) {
@@ -261,7 +323,7 @@ function getCountdownTooltip(): string {
   const deadlineDateTime = formatDeadlineDateTime(props.todo.deadline);
   const now = Math.floor(Date.now() / 1000);
   const isOverdueNow = props.todo.deadline < now;
-  
+
   if (isOverdueNow) {
     return `已超时 ${deadlineDateTime}`;
   } else {
@@ -271,7 +333,7 @@ function getCountdownTooltip(): string {
 </script>
 
 <style scoped>
-.todo-item {
+.todo-item-row {
   background: rgba(255, 255, 255, 0.9);
   padding: 5px 9px;
   margin-bottom: 0;
@@ -290,11 +352,24 @@ function getCountdownTooltip(): string {
   z-index: 1;
 }
 
-.todo-item:last-child {
+.todo-node-wrapper {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.indent-spacer {
+  display: inline-block;
+  width: 16px; /* 与折叠箭头宽度一致 */
+  flex-shrink: 0;
+}
+
+
+.todo-item-row:last-child {
   margin-bottom: 0;
 }
 
-.todo-item:hover {
+.todo-item-row:hover {
   transform: translateY(-2px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
   border-color: rgba(229, 231, 235, 0.2);
@@ -315,7 +390,7 @@ function getCountdownTooltip(): string {
   z-index: 1000000;
 }
 
-.todo-item:hover .action-buttons {
+.todo-item-row:hover .action-buttons {
   opacity: 1;
   pointer-events: auto;
 }
@@ -399,7 +474,7 @@ function getCountdownTooltip(): string {
   transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.todo-item.completed .todo-dot {
+.todo-item-row.completed .todo-dot {
   opacity: 0.4;
   transform: scale(0.8);
 }
@@ -414,13 +489,13 @@ function getCountdownTooltip(): string {
   user-select: none;
 }
 
-.todo-item.completed {
+.todo-item-row.completed {
   opacity: 0.7;
   transform: scale(0.98);
   background: rgba(245, 245, 245, 0.8);
 }
 
-.todo-item.completed .todo-text {
+.todo-item-row.completed .todo-text {
   text-decoration: line-through;
   color: #888;
 }
@@ -538,7 +613,7 @@ body.dark-theme .todo-item:hover {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
-body.dark-theme .todo-item.completed {
+body.dark-theme .todo-item-row.completed {
   background: rgba(15, 15, 15, 0.5);
 }
 
@@ -546,7 +621,7 @@ body.dark-theme .todo-text {
   color: #e0e0e0;
 }
 
-body.dark-theme .todo-item.completed .todo-text {
+body.dark-theme .todo-item-row.completed .todo-text {
   color: #808080;
 }
 
@@ -579,5 +654,18 @@ body.dark-theme .completed-indicator {
   background: #404040;
   border-color: rgba(64, 64, 64, 0.4);
   box-shadow: none;
+}
+
+/* 子任务列表 */
+.children-list {
+  margin-left: 0;
+  border-left: 1px solid rgba(229, 231, 235, 0.2);
+  padding-left: 0;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+body.dark-theme .children-list {
+  border-left-color: rgba(255, 255, 255, 0.05);
 }
 </style>
