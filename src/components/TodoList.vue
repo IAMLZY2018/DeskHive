@@ -23,7 +23,7 @@
             :is-completed-list="props.isCompletedList"
             :priority-color="props.priorityColor"
             :children="element.children || []"
-            :depth="0"
+            :depth="getDepth(element.id)"
             @toggle="toggleTodo"
             @delete="deleteTodo"
             @contextmenu="showContextMenu"
@@ -39,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import VueDraggable from 'vuedraggable';
 import TodoItem from './TodoItem.vue';
 import type { Todo, TodoNode } from '../types';
@@ -68,6 +68,9 @@ const emit = defineEmits<{
   indent: [todo: Todo];
   outdent: [todo: Todo];
 }>();
+
+// 存储节点的深度映射
+const depthMap = ref<Map<string, number>>(new Map());
 
 const localTodos = computed({
   get: () => props.todos as Todo[],
@@ -126,6 +129,25 @@ function outdentTask(todo: Todo) {
     // 暂时只发出事件
   }
 }
+// 计算节点的深度
+function getDepth(id: string): number {
+  // 这里需要实现根据父子关系计算深度的逻辑
+  // 简单实现：遍历所有节点，找到从根到该节点的路径长度
+  const findNodeDepth = (nodeId: string, todos: Todo[], currentDepth = 0): number => {
+    const node = todos.find(t => t.id === nodeId);
+    if (!node || !node.parentId) return currentDepth;
+    
+    // 找到父节点
+    const parent = todos.find(t => t.id === node.parentId);
+    if (!parent) return currentDepth;
+    
+    // 递归计算父节点的深度
+    return findNodeDepth(node.parentId, todos, currentDepth + 1);
+  };
+  
+  return findNodeDepth(id, props.todos);
+}
+
 </script>
 
 <style scoped>
