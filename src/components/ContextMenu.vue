@@ -48,6 +48,27 @@
         <span>编辑任务</span>
       </button>
       
+      <button class="menu-btn" @click="onAddSubtask">
+        <svg class="menu-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 5V19M5 12H19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>添加子任务</span>
+      </button>
+      
+      <button class="menu-btn" @click="onIndent">
+        <svg class="menu-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>缩进</span>
+      </button>
+      
+      <button class="menu-btn" @click="onOutdent">
+        <svg class="menu-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M15 6L9 12L15 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>取消缩进</span>
+      </button>
+      
       <button v-if="!props.todo?.completed" class="menu-btn" @click="onSetDeadline">
         <svg class="menu-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="3" y="4" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -95,6 +116,9 @@ const emit = defineEmits<{
   deleteTodo: []; // 添加删除事件
   editTodo: []; // 添加编辑事件
   removeOldCompleted: []; // 移除旧的已完成任务
+  addSubtask: []; // 添加子任务
+  indent: []; // 缩进
+  outdent: []; // 取消缩进
 }>();
 
 // 注入当前时间戳（用于倒计时实时更新）
@@ -317,6 +341,21 @@ function onDeleteTodo() {
 // 移除旧的已完成任务
 function onRemoveOldCompleted() {
   emit('removeOldCompleted');
+}
+
+// 添加子任务
+function onAddSubtask() {
+  emit('addSubtask');
+}
+
+// 缩进
+function onIndent() {
+  emit('indent');
+}
+
+// 取消缩进
+function onOutdent() {
+  emit('outdent');
 }
 
 // 调整菜单位置以确保完整显示

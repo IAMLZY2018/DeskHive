@@ -1,0 +1,11 @@
+{
+  "name": "deskhive",
+  "module": "src/main.ts",
+  "target": "bun",
+  "external": [
+    "@tauri-apps/api"
+  ],
+  "devDependencies": {
+    "@types/node": "^20.11.0"
+  }
+}

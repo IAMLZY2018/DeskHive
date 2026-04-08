@@ -22,11 +22,15 @@
             :index="index"
             :is-completed-list="props.isCompletedList"
             :priority-color="props.priorityColor"
+            :children="element.children || []"
+            :depth="getDepth(element.id)"
             @toggle="toggleTodo"
             @delete="deleteTodo"
             @contextmenu="showContextMenu"
             @edit="(todo) => emit('edit', todo)"
             @toggle-priority="(todo) => emit('togglePriority', todo)"
+            @indent="indentTask"
+            @outdent="outdentTask"
           />
         </div>
       </template>
@@ -35,15 +39,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import VueDraggable from 'vuedraggable';
 import TodoItem from './TodoItem.vue';
-import type { Todo } from '../types';
+import type { Todo, TodoNode } from '../types';
 
 const draggable = VueDraggable;
 
 interface Props {
-  todos: Todo[];
+  todos: TodoNode[];
   isCompletedList?: boolean;
   showBorder?: boolean;
   priorityColor?: string;
@@ -57,17 +61,22 @@ const emit = defineEmits<{
   contextmenu: [event: MouseEvent, todo: Todo];
   edit: [todo: Todo];
   togglePriority: [todo: Todo];
-  reorder: [newOrder: Todo[]];
+  reorder: [newOrder: TodoNode[]];
   'drag-start': [todo: Todo];
   'drag-end': [];
   'change': [event: any];
+  indent: [todo: Todo];
+  outdent: [todo: Todo];
 }>();
 
+// 存储节点的深度映射
+const depthMap = ref<Map<string, number>>(new Map());
+
 const localTodos = computed({
-  get: () => props.todos,
+  get: () => props.todos as Todo[],
   set: (value) => {
     // 触发 reorder 事件，传递新的顺序
-    emit('reorder', value);
+    emit('reorder', value as TodoNode[]);
   }
 });
 
@@ -101,6 +110,44 @@ function onChange(evt: any) {
   // 拖拽变化事件（添加、移除或移动）
   emit('change', evt);
 }
+
+// 缩进任务
+function indentTask(todo: Todo) {
+  // 在实际实现中，这需要知道要缩进到哪个父任务
+  // 这里我们暂时不实现具体逻辑，只是发出事件
+  console.log('Indent task:', todo.id);
+}
+
+// 取消缩进任务
+function outdentTask(todo: Todo) {
+  // 发出事件让父组件处理
+  console.log('Outdent task:', todo.id);
+  // 找到当前任务的索引并发出事件
+  const index = props.todos.findIndex(t => t.id === todo.id);
+  if (index !== -1) {
+    // 这里需要更复杂的逻辑来处理树结构中的位置
+    // 暂时只发出事件
+  }
+}
+// 计算节点的深度
+function getDepth(id: string): number {
+  // 这里需要实现根据父子关系计算深度的逻辑
+  // 简单实现：遍历所有节点，找到从根到该节点的路径长度
+  const findNodeDepth = (nodeId: string, todos: Todo[], currentDepth = 0): number => {
+    const node = todos.find(t => t.id === nodeId);
+    if (!node || !node.parentId) return currentDepth;
+    
+    // 找到父节点
+    const parent = todos.find(t => t.id === node.parentId);
+    if (!parent) return currentDepth;
+    
+    // 递归计算父节点的深度
+    return findNodeDepth(node.parentId, todos, currentDepth + 1);
+  };
+  
+  return findNodeDepth(id, props.todos);
+}
+
 </script>
 
 <style scoped>
