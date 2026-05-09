@@ -207,6 +207,7 @@ import { ref, computed, onMounted, onUnmounted, provide, nextTick } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Todo, TodoGroup, DateInfo } from './types';
+import { initSync, updateConfig, pushAndPull, startTimer, stopTimer } from './sync';
 import EmptyState from './components/EmptyState.vue';
 import AllCompletedState from './components/AllCompletedState.vue';
 import TodoGroupComponent from './components/TodoGroup.vue';
@@ -275,7 +276,7 @@ const windowSizeClass = computed(() => {
 });
 
 const sortedGroups = computed(() => {
-  return [...groups.value].sort((a, b) => a.order - b.order);
+  return [...groups.value].filter(g => !g.isDeleted).sort((a, b) => a.order - b.order);
 });
 
 const sortedGroupsWithoutDefault = computed(() => {
@@ -283,25 +284,26 @@ const sortedGroupsWithoutDefault = computed(() => {
 });
 
 const allCompletedTodos = computed(() => {
-  return todos.value.filter(t => t.completed).sort((a, b) => a.order - b.order);
+  return todos.value.filter(t => t.completed && !t.isDeleted).sort((a, b) => a.order - b.order);
 });
 
-const totalTasksCount = computed(() => todos.value.length);
-const completedTasksCount = computed(() => todos.value.filter(t => t.completed).length);
+const totalTasksCount = computed(() => todos.value.filter(t => !t.isDeleted).length);
+const completedTasksCount = computed(() => todos.value.filter(t => t.completed && !t.isDeleted).length);
 
-const showEmptyState = computed(() => todos.value.length === 0);
+const showEmptyState = computed(() => todos.value.filter(t => !t.isDeleted).length === 0);
 const showAllCompletedState = computed(() => {
   // 只有当所有任务都完成，且所有分组（除了default）都被删除时才显示
-  const hasActiveTodos = todos.value.some(t => !t.completed);
+  const activeTodos = todos.value.filter(t => !t.isDeleted);
+  const hasActiveTodos = activeTodos.some(t => !t.completed);
   const hasNonDefaultGroups = sortedGroupsWithoutDefault.value.length > 0;
-  
-  return todos.value.length > 0 && !hasActiveTodos && !hasNonDefaultGroups;
+
+  return activeTodos.length > 0 && !hasActiveTodos && !hasNonDefaultGroups;
 });
 
 // 获取分组的任务
 function getGroupTodos(groupId: string, completed: boolean) {
   return todos.value
-    .filter(t => t.groupId === groupId && t.completed === completed)
+    .filter(t => t.groupId === groupId && t.completed === completed && !t.isDeleted)
     .sort((a, b) => a.order - b.order);
 }
 
@@ -321,7 +323,8 @@ function initializeDefaultGroup() {
       id: 'default',
       name: '未分组',
       order: 0,
-      collapsed: false
+      collapsed: false,
+      updatedAt: Math.floor(Date.now() / 1000)
     });
   }
 }
@@ -332,8 +335,10 @@ function initializeDefaultGroup() {
 function toggleGroupCollapse(groupId: string) {
   const group = groups.value.find(g => g.id === groupId);
   if (group) {
+    const now = Math.floor(Date.now() / 1000);
     group.collapsed = !group.collapsed;
-    saveGroupData();
+    group.updatedAt = now;
+    saveSingleGroup(group);
   }
 }
 
@@ -354,9 +359,10 @@ function addTask(text: string) {
         id: generateUniqueId(),
         name: groupName,
         order: maxOrder + 1,
-        collapsed: false
+        collapsed: false,
+        updatedAt: Math.floor(Date.now() / 1000)
       });
-      saveGroupData();
+      var lastGrp = groups.value[groups.value.length - 1]; saveSingleGroup(lastGrp);
       showToastMessage('分组已创建', 'success');
     }
     return;
@@ -373,7 +379,8 @@ function addTask(text: string) {
     createdAt: now,
     order: maxOrder + 1,
     groupId: 'default',
-    priority: 0 // 默认优先级为普通
+    priority: 0, // 默认优先级为普通
+    updatedAt: now
   });
   
   saveTodoData();
@@ -386,9 +393,11 @@ function toggleTodo(groupId: string, index: number) {
   const todoIndex = todos.value.findIndex(t => t.id === todo.id);
   
   if (todoIndex !== -1) {
+    const now = Math.floor(Date.now() / 1000);
     todos.value[todoIndex].completed = true;
-    todos.value[todoIndex].completedAt = Math.floor(Date.now() / 1000); // 记录完成时间
-    saveTodoData();
+    todos.value[todoIndex].completedAt = now; // 记录完成时间
+    todos.value[todoIndex].updatedAt = now;
+    saveSingleTodo(todos.value[todoIndex]);
   }
 }
 
@@ -396,68 +405,79 @@ function toggleTodo(groupId: string, index: number) {
 function toggleCompletedTodo(index: number) {
   const todo = allCompletedTodos.value[index];
   const todoIndex = todos.value.findIndex(t => t.id === todo.id);
-  
+
   if (todoIndex !== -1) {
+    const now = Math.floor(Date.now() / 1000);
     todos.value[todoIndex].completed = false;
     todos.value[todoIndex].completedAt = undefined; // 清除完成时间
-    saveTodoData();
+    todos.value[todoIndex].updatedAt = now;
+    saveSingleTodo(todos.value[todoIndex]);
   }
 }
 
-// 删除任务
+// 删除任务（逻辑删除）
 function deleteTodo(groupId: string, index: number) {
   const groupTodos = getGroupTodos(groupId, false);
   const todo = groupTodos[index];
   const todoIndex = todos.value.findIndex(t => t.id === todo.id);
-  
+
   if (todoIndex !== -1) {
-    todos.value.splice(todoIndex, 1);
-    saveTodoData();
+    todos.value[todoIndex].isDeleted = true;
+    todos.value[todoIndex].updatedAt = Math.floor(Date.now() / 1000);
+    saveSingleTodo(todos.value[todoIndex]);
   }
 }
 
-// 删除已完成任务
+// 删除已完成任务（逻辑删除）
 function deleteCompletedTodo(index: number) {
   const todo = allCompletedTodos.value[index];
   const todoIndex = todos.value.findIndex(t => t.id === todo.id);
-  
+
   if (todoIndex !== -1) {
-    todos.value.splice(todoIndex, 1);
-    saveTodoData();
+    todos.value[todoIndex].isDeleted = true;
+    todos.value[todoIndex].updatedAt = Math.floor(Date.now() / 1000);
+    saveSingleTodo(todos.value[todoIndex]);
   }
 }
 
-// 清除所有已完成任务
+// 清除所有已完成任务（逻辑删除）
 function clearAllCompletedTodos() {
-  todos.value = todos.value.filter(t => !t.completed);
-  saveTodoData();
+  const now = Math.floor(Date.now() / 1000);
+  let clearedCount = 0;
+  todos.value.forEach(t => {
+    if (t.completed && !t.isDeleted) {
+      t.isDeleted = true;
+      t.updatedAt = now;
+      clearedCount++;
+    }
+  });
+  if (clearedCount > 0) {
+    saveTodoData();
+  }
   showToastMessage('已清除所有已完成任务', 'success');
 }
 
-// 移除完成7天前的任务
+// 移除完成7天前的任务（逻辑删除）
 function removeOldCompletedTodos() {
   const now = Math.floor(Date.now() / 1000);
   const sevenDaysAgo = now - (7 * 24 * 60 * 60); // 7天前的时间戳
-  
-  const beforeCount = todos.value.length;
-  todos.value = todos.value.filter(t => {
-    // 保留未完成的任务
-    if (!t.completed) return true;
-    // 保留没有完成时间的任务（兼容旧数据）
-    if (!t.completedAt) return true;
-    // 保留7天内完成的任务
-    return t.completedAt > sevenDaysAgo;
+
+  let removedCount = 0;
+  todos.value.forEach(t => {
+    if (t.completed && !t.isDeleted && t.completedAt && t.completedAt <= sevenDaysAgo) {
+      t.isDeleted = true;
+      t.updatedAt = now;
+      removedCount++;
+    }
   });
-  
-  const removedCount = beforeCount - todos.value.length;
-  
+
   if (removedCount > 0) {
     saveTodoData();
     showToastMessage(`已移除 ${removedCount} 个完成7天前的任务`, 'success');
   } else {
     showToastMessage('没有完成7天前的任务', 'warning');
   }
-  
+
   hideContextMenu();
 }
 
@@ -477,17 +497,18 @@ function hideContextMenu() {
   document.removeEventListener('click', hideContextMenu);
 }
 
-// 从右键菜单删除任务
+// 从右键菜单删除任务（逻辑删除）
 function deleteTodoFromContextMenu() {
   if (!contextMenuTodo.value) return;
-  
+
   const todoIndex = todos.value.findIndex(t => t.id === contextMenuTodo.value!.id);
   if (todoIndex !== -1) {
-    todos.value.splice(todoIndex, 1);
-    saveTodoData();
+    todos.value[todoIndex].isDeleted = true;
+    todos.value[todoIndex].updatedAt = Math.floor(Date.now() / 1000);
+    saveSingleTodo(todos.value[todoIndex]);
     showToastMessage('任务已删除', 'success');
   }
-  
+
   hideContextMenu();
 }
 
@@ -548,8 +569,10 @@ function handleGroupDialogConfirm(name: string) {
     // 重命名分组
     const group = groups.value.find(g => g.id === editingGroupId.value);
     if (group) {
+      const now = Math.floor(Date.now() / 1000);
       group.name = name;
-      saveGroupData();
+      group.updatedAt = now;
+      saveSingleGroup(group);
       showToastMessage('分组已重命名', 'success');
     }
   } else {
@@ -559,9 +582,10 @@ function handleGroupDialogConfirm(name: string) {
       id: generateUniqueId(),
       name: name,
       order: maxOrder + 1,
-      collapsed: false
+      collapsed: false,
+      updatedAt: Math.floor(Date.now() / 1000)
     });
-    saveGroupData();
+    var lastGrp = groups.value[groups.value.length - 1]; saveSingleGroup(lastGrp);
     showToastMessage('分组已创建', 'success');
   }
   
@@ -574,25 +598,27 @@ function deleteGroup() {
     hideGroupMenu();
     return;
   }
-  
+
   const groupId = contextMenuGroup.value.id;
-  
+
   // 将分组中的任务移动到默认分组
   todos.value.forEach(todo => {
     if (todo.groupId === groupId) {
       todo.groupId = 'default';
+      todo.updatedAt = Math.floor(Date.now() / 1000);
     }
   });
-  
-  // 删除分组
+
+  // 逻辑删除分组
   const groupIndex = groups.value.findIndex(g => g.id === groupId);
   if (groupIndex !== -1) {
-    groups.value.splice(groupIndex, 1);
+    groups.value[groupIndex].isDeleted = true;
+    groups.value[groupIndex].updatedAt = Math.floor(Date.now() / 1000);
     saveGroupData();
     saveTodoData();
     showToastMessage('分组已删除', 'success');
   }
-  
+
   hideGroupMenu();
 }
 
@@ -615,9 +641,11 @@ function handleEditTodo(todo: Todo) {
 function handleTogglePriority(todo: Todo) {
   const todoIndex = todos.value.findIndex(t => t.id === todo.id);
   if (todoIndex !== -1) {
+    const now = Math.floor(Date.now() / 1000);
     // 切换优先级：0 <-> 1
     todos.value[todoIndex].priority = todos.value[todoIndex].priority === 1 ? 0 : 1;
-    saveTodoData();
+    todos.value[todoIndex].updatedAt = now;
+    saveSingleTodo(todos.value[todoIndex]);
   }
 }
 
@@ -636,8 +664,10 @@ async function handleEditConfirm(newText: string) {
   
   const todoIndex = todos.value.findIndex(t => t.id === editDialogTodo.value!.id);
   if (todoIndex !== -1) {
+    const now = Math.floor(Date.now() / 1000);
     todos.value[todoIndex].text = newText.trim();
-    saveTodoData();
+    todos.value[todoIndex].updatedAt = now;
+    saveSingleTodo(todos.value[todoIndex]);
   }
   
   closeEditDialog();
@@ -709,17 +739,15 @@ async function handleDeadlineConfirm(date: string, time: string) {
   
   if (todoIndex !== -1) {
     // 创建新的 todo 对象，触发响应式更新
-    const updatedTodo = { ...todos.value[todoIndex], deadline: deadlineTimestamp };
+    const now = Math.floor(Date.now() / 1000);
+    const updatedTodo = { ...todos.value[todoIndex], deadline: deadlineTimestamp, updatedAt: now };
     todos.value[todoIndex] = updatedTodo;
-    
+
     // 立即关闭对话框
     closeDeadlineDialog();
-    
-    // 强制触发响应式更新
-    todos.value = [...todos.value];
-    
+
     // 异步保存数据（不等待）
-    saveTodoData();
+    saveSingleTodo(todos.value[todoIndex]);
     
     // 显示成功提示
     showToastMessage('截止时间设置成功', 'success');
@@ -743,8 +771,10 @@ function removeDeadline() {
   
   const todoIndex = todos.value.findIndex(t => t.id === todoId);
   if (todoIndex !== -1) {
+    const now = Math.floor(Date.now() / 1000);
     todos.value[todoIndex].deadline = undefined;
-    saveTodoData();
+    todos.value[todoIndex].updatedAt = now;
+    saveSingleTodo(todos.value[todoIndex]);
     showToastMessage('截止时间移除成功', 'success');
   }
 }
@@ -854,11 +884,13 @@ function handleDropOnGroupHeader(targetGroupId: string) {
     : -1;
   
   // 更新任务的分组和顺序（放到末尾）
+  const now = Math.floor(Date.now() / 1000);
   todos.value[todoIndex].groupId = targetGroupId;
   todos.value[todoIndex].order = maxOrder + 1;
-  
+  todos.value[todoIndex].updatedAt = now;
+
   console.log(`任务 "${draggedTodo.value.text}" 从分组 "${dragSourceGroupId.value}" 移动到分组 "${targetGroupId}" 的末尾`);
-  
+
   // 重新计算源分组的 order
   const sourceGroupTodos = getGroupTodos(dragSourceGroupId.value, false);
   sourceGroupTodos.forEach((t, index) => {
@@ -867,10 +899,10 @@ function handleDropOnGroupHeader(targetGroupId: string) {
       todos.value[idx].order = index;
     }
   });
-  
+
   // 保存到后端
   saveTodoData();
-  
+
   // 清除拖动状态
   draggedTodo.value = null;
   dragSourceGroupId.value = null;
@@ -888,7 +920,7 @@ function handleTodoReorder(groupId: string, newOrder: Todo[]) {
       todos.value[todoIndex].groupId = groupId;
     }
   });
-  
+
   // 保存到后端
   saveTodoData();
 }
@@ -904,10 +936,12 @@ function handleTodoChange(groupId: string, event: any) {
     const todoIndex = todos.value.findIndex(t => t.id === todo.id);
     
     if (todoIndex !== -1) {
+      const now = Math.floor(Date.now() / 1000);
       // 更新任务的分组ID
       todos.value[todoIndex].groupId = groupId;
+      todos.value[todoIndex].updatedAt = now;
       console.log(`任务 "${todo.text}" 从分组 "${dragSourceGroupId.value}" 移动到分组 "${groupId}"`);
-      
+
       // 重新计算目标分组所有任务的 order
       const targetGroupTodos = getGroupTodos(groupId, false);
       targetGroupTodos.forEach((t, index) => {
@@ -916,7 +950,7 @@ function handleTodoChange(groupId: string, event: any) {
           todos.value[idx].order = index;
         }
       });
-      
+
       // 如果有源分组，重新计算源分组的 order
       if (dragSourceGroupId.value && dragSourceGroupId.value !== groupId) {
         const sourceGroupTodos = getGroupTodos(dragSourceGroupId.value, false);
@@ -927,7 +961,7 @@ function handleTodoChange(groupId: string, event: any) {
           }
         });
       }
-      
+
       // 保存到后端
       saveTodoData();
     }
@@ -956,6 +990,46 @@ function handleTodoChange(groupId: string, event: any) {
   }
 }
 
+// 保存单个任务变更（只写入被修改的任务到文件，不重写全部）
+function saveSingleTodo(todo: Todo) {
+  invoke('update_single_todo', {
+    todo: {
+      id: todo.id,
+      text: todo.text,
+      completed: todo.completed,
+      created_at: todo.createdAt,
+      completed_at: todo.completedAt || null,
+      deadline: todo.deadline || null,
+      order: todo.order,
+      group_id: todo.groupId,
+      priority: todo.priority || 0,
+      updated_at: todo.updatedAt,
+      is_deleted: todo.isDeleted || false
+    }
+  }).then(() => {
+    triggerSync();
+  }).catch(error => {
+    console.error('保存任务失败:', error);
+  });
+}
+
+// 保存单个分组变更（只写入被修改的分组到文件，不重写全部）
+function saveSingleGroup(group: TodoGroup) {
+  invoke('update_single_group', {
+    group: {
+      id: group.id,
+      name: group.name,
+      order: group.order,
+      collapsed: group.collapsed,
+      updated_at: group.updatedAt
+    }
+  }).then(() => {
+    triggerSync();
+  }).catch(error => {
+    console.error('保存分组失败:', error);
+  });
+}
+
 // 保存任务数据（异步，不等待完成，不阻塞UI）
 function saveTodoData() {
   try {
@@ -968,14 +1042,18 @@ function saveTodoData() {
       deadline: todo.deadline || null,
       order: todo.order,
       group_id: todo.groupId,
-      priority: todo.priority || 0
+      priority: todo.priority || 0,
+      updated_at: todo.updatedAt,
+      is_deleted: todo.isDeleted || false
     }));
-    
+
     // 异步保存，不等待结果
     invoke('save_todo_data_with_groups', {
       todos: todosForBackend
     }).then(() => {
       console.log('任务数据保存成功');
+      // 触发同步
+      triggerSync();
     }).catch(error => {
       console.error('保存任务数据失败:', error);
     });
@@ -996,9 +1074,11 @@ async function saveTodoDataAndWait() {
       deadline: todo.deadline || null,
       order: todo.order,
       group_id: todo.groupId,
-      priority: todo.priority || 0
+      priority: todo.priority || 0,
+      updated_at: todo.updatedAt,
+      is_deleted: todo.isDeleted || false
     }));
-    
+
     // 等待保存完成
     await invoke('save_todo_data_with_groups', {
       todos: todosForBackend
@@ -1014,18 +1094,22 @@ async function saveTodoDataAndWait() {
 async function saveGroupData() {
   // 使用 Promise.resolve() 确保异步执行，不阻塞主线程
   await Promise.resolve();
-  
+
   try {
     const groupsForBackend = groups.value.map(group => ({
       id: group.id,
       name: group.name,
       order: group.order,
-      collapsed: group.collapsed
+      collapsed: group.collapsed,
+      updated_at: group.updatedAt,
+      is_deleted: group.isDeleted || false
     }));
     
     // 异步保存，不等待结果
     invoke('save_group_data', {
       groups: groupsForBackend
+    }).then(() => {
+      triggerSync();
     }).catch(error => {
       console.error('保存分组数据失败:', error);
     });
@@ -1038,7 +1122,7 @@ async function saveGroupData() {
 async function loadTodoData() {
   try {
     const data = await invoke('load_todo_data_with_groups') as {
-      todos: { id: string; text: string; completed: boolean; created_at: number; completed_at?: number; deadline?: number; order: number; group_id: string; priority?: number }[]
+      todos: { id: string; text: string; completed: boolean; created_at: number; completed_at?: number; deadline?: number; order: number; group_id: string; priority?: number; updated_at?: number; is_deleted?: boolean }[]
     };
     
     todos.value = data.todos.map((todo, index) => ({
@@ -1050,7 +1134,9 @@ async function loadTodoData() {
       deadline: todo.deadline,
       order: todo.order ?? index, // 如果没有order，使用索引
       groupId: todo.group_id || 'default', // 如果没有groupId，使用default
-      priority: todo.priority ?? 0 // 如果没有priority，默认为0
+      priority: todo.priority ?? 0, // 如果没有priority，默认为0
+      updatedAt: todo.updated_at ?? Math.floor(Date.now() / 1000),
+      isDeleted: todo.is_deleted ?? false
     }));
     
     console.log('任务数据加载成功');
@@ -1064,16 +1150,20 @@ async function loadTodoData() {
 async function loadGroupData() {
   try {
     const data = await invoke('load_group_data') as {
-      groups: { id: string; name: string; order: number; collapsed: boolean }[]
+      groups: { id: string; name: string; order: number; collapsed: boolean; updated_at?: number; is_deleted?: boolean }[]
     };
-    
-    groups.value = data.groups;
+
+    groups.value = data.groups.map(g => ({
+      ...g,
+      updatedAt: g.updated_at ?? Math.floor(Date.now() / 1000),
+      isDeleted: g.is_deleted ?? false
+    }));
     console.log('分组数据加载成功');
   } catch (error) {
     console.error('加载分组数据失败:', error);
     groups.value = [];
   }
-  
+
   initializeDefaultGroup();
 }
 
@@ -1131,12 +1221,13 @@ function handleTimelineToggle(todo: Todo) {
   }
 }
 
-// 处理时间轴视图中的任务删除
+// 处理时间轴视图中的任务删除（逻辑删除）
 function handleTimelineDelete(todo: Todo) {
   const todoIndex = todos.value.findIndex(t => t.id === todo.id);
   if (todoIndex !== -1) {
-    todos.value.splice(todoIndex, 1);
-    saveTodoData();
+    todos.value[todoIndex].isDeleted = true;
+    todos.value[todoIndex].updatedAt = Math.floor(Date.now() / 1000);
+    saveSingleTodo(todos.value[todoIndex]);
     showToastMessage('任务已删除', 'success');
   }
 }
@@ -1218,10 +1309,12 @@ function startCountdownTimer() {
       return; // 用户正在交互，跳过更新
     }
     
-    // 检查是否有需要更新的任务
-    const hasTimeSensitiveTasks = todos.value.some(t => 
-      (!t.completed && t.deadline) || // 有截止时间的未完成任务
-      (!t.completed && Date.now() - t.createdAt * 1000 >= 86400000) // 创建超过1天的未完成任务
+    // 检查是否有需要更新的任务（排除已删除的）
+    const hasTimeSensitiveTasks = todos.value.some(t =>
+      !t.isDeleted && (
+        (!t.completed && t.deadline) || // 有截止时间的未完成任务
+        (!t.completed && Date.now() - t.createdAt * 1000 >= 86400000) // 创建超过1天的未完成任务
+      )
     );
     
     if (hasTimeSensitiveTasks) {
@@ -1231,6 +1324,91 @@ function startCountdownTimer() {
       });
     }
   }, 30000); // 30秒检查一次
+}
+
+// ---- 同步相关 ----
+
+let lastSyncTime = 0;
+
+// 同步回调：由定时器或手动触发
+async function onSyncTimerTick() {
+  if (!syncEnabled) return;
+  const result = await pushAndPull(todos.value, groups.value, lastSyncTime);
+  if (result) {
+    lastSyncTime = result.serverTime;
+    // 合并服务端数据到本地（仅当服务端数据更新）
+    for (const serverTodo of result.todos) {
+      const localIndex = todos.value.findIndex(t => t.id === serverTodo.id);
+      if (localIndex !== -1) {
+        const localTodo = todos.value[localIndex];
+        // 本地已逻辑删除 — 不接受服务端非删除的覆盖（防止复活）
+        if (localTodo.isDeleted && !serverTodo.isDeleted) {
+          continue;
+        }
+        // 服务端更新较新则覆盖本地
+        if (serverTodo.updatedAt > localTodo.updatedAt) {
+          todos.value[localIndex] = serverTodo;
+        }
+      } else if (!serverTodo.isDeleted) {
+        // 本地没有且非删除则添加（跳过已删除的条目）
+        todos.value.push(serverTodo);
+      }
+    }
+    for (const serverGroup of result.groups) {
+      // 跳过已逻辑删除的 group（由客户端过滤）
+      if (serverGroup.isDeleted) {
+        continue;
+      }
+      const localIndex = groups.value.findIndex(g => g.id === serverGroup.id);
+      if (localIndex !== -1) {
+        const localGroup = groups.value[localIndex];
+        // 本地已逻辑删除 — 不接受服务端非删除的覆盖（防止复活）
+        if (localGroup.isDeleted && !serverGroup.isDeleted) {
+          continue;
+        }
+        if (serverGroup.updatedAt > localGroup.updatedAt) {
+          groups.value[localIndex] = serverGroup;
+        }
+      } else {
+        groups.value.push(serverGroup);
+      }
+    }
+    console.log('同步完成:', result.todos.length, 'tasks,', result.groups.length, 'groups');
+  }
+}
+
+// 数据变更时触发同步
+let syncPending = false;
+async function triggerSync() {
+  if (!syncEnabled || !syncServerUrl) return;
+  if (syncPending) return;
+  syncPending = true;
+  // 延迟执行，避免频繁保存时多次触发
+  setTimeout(async () => {
+    syncPending = false;
+    await onSyncTimerTick();
+  }, 2000);
+}
+
+// 同步配置
+let syncEnabled = false;
+let syncServerUrl = '';
+
+// 从设置初始化同步
+async function initSyncFromSettings() {
+  try {
+    const settings = await invoke('load_app_settings') as any;
+    syncEnabled = settings.sync_enabled === true;
+    syncServerUrl = settings.sync_server_url || '';
+
+    if (syncEnabled && syncServerUrl) {
+      initSync(true, syncServerUrl, onSyncTimerTick);
+      await onSyncTimerTick(); // 启动时拉取一次
+      startTimer();
+    }
+  } catch (err) {
+    console.error('初始化同步失败:', err);
+  }
 }
 
 // 阻止浏览器默认右键菜单
@@ -1256,7 +1434,8 @@ onMounted(async () => {
   await listenPriorityColorChange();
   
   startCountdownTimer();
-  
+  await initSyncFromSettings();
+
   const currentWindow = getCurrentWindow();
   const unlisten1 = await currentWindow.listen('drag-setting-changed', (event) => {
     isDragDisabled.value = event.payload as boolean;
@@ -1268,6 +1447,19 @@ onMounted(async () => {
     windowSize.value = event.payload as string;
   });
   tauriUnlisteners.push(unlisten2);
+  // 监听数据同步
+  await currentWindow.listen('data-synced', async () => {
+    console.log('收到数据同步通知，重新加载数据');
+    await loadGroupData();
+    await loadTodoData();
+  });
+  await currentWindow.listen('sync-config-changed', (event) => {
+    const payload = event.payload as { sync_enabled: boolean; sync_server_url: string };
+    console.log('收到同步配置变更通知:', payload);
+    syncEnabled = payload.sync_enabled;
+    syncServerUrl = payload.sync_server_url;
+    updateConfig(syncEnabled, syncServerUrl);
+  });
 });
 
 // 组件卸载
@@ -1296,6 +1488,7 @@ onUnmounted(() => {
   });
   tauriUnlisteners = [];
   
+  stopTimer();
   // 移除事件监听器
   document.removeEventListener('contextmenu', preventDefaultContextMenu);
 });

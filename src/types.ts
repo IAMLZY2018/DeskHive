@@ -9,6 +9,8 @@ export interface Todo {
   groupId: string; // 所属分组ID
   priority: number; // 优先级：0=普通，1=重要
   color?: string; // 小圆点颜色，可选（已弃用，由优先级决定）
+  updatedAt: number; // 最后更新时间，Unix时间戳（秒），用于同步冲突检测
+  isDeleted?: boolean; // 逻辑删除标记，用于同步
 }
 
 export interface TodoGroup {
@@ -16,6 +18,8 @@ export interface TodoGroup {
   name: string;
   order: number; // 分组排序
   collapsed: boolean; // 是否折叠
+  updatedAt: number; // 最后更新时间，Unix时间戳（秒），用于同步冲突检测
+  isDeleted?: boolean; // 逻辑删除标记，用于同步
 }
 
 export interface DateInfo {

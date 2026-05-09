@@ -152,6 +152,8 @@ pub async fn load_app_settings(app: tauri::AppHandle) -> Result<AppSettings, Str
             notification_minutes_before: 30,
             window_size: "medium".to_string(),
             click_through: false,
+            sync_enabled: false,
+            sync_server_url: "".to_string(),
         });
     }
     

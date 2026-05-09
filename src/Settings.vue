@@ -267,6 +267,57 @@
           </div>
         </div>
 
+        <!-- 数据同步 -->
+        <div v-if="activeSection === 'sync'" class="setting-section">
+          <div class="section-title">同步设置</div>
+          <div class="setting-group">
+            <div class="setting-item">
+              <div>
+                <div class="setting-label">启用多端同步</div>
+                <div class="setting-description">开启后自动与同步服务器交换数据</div>
+              </div>
+              <div class="setting-control">
+                <div
+                  class="toggle-switch"
+                  :class="{ active: settings.sync_enabled }"
+                  @click="toggleSync"
+                ></div>
+              </div>
+            </div>
+            <div class="setting-item">
+              <div>
+                <div class="setting-label">服务器地址</div>
+                <div class="setting-description">DeskHive Sync Server 的地址（如 http://192.168.1.100:8080）</div>
+              </div>
+              <div class="setting-control">
+                <input
+                  type="text"
+                  v-model="settings.sync_server_url"
+                  placeholder="http://192.168.1.100:8080"
+                  class="text-input sync-url-input"
+                  @input="onSyncUrlChange"
+                >
+              </div>
+            </div>
+            <div class="setting-item">
+              <div></div>
+              <div class="setting-control" style="gap: 8px; flex-direction: row;">
+                <button class="btn btn-secondary" @click="testSyncConnection" :disabled="syncTesting">
+                  {{ syncTesting ? '测试中...' : '测试连接' }}
+                </button>
+                <button class="btn btn-primary" @click="manualSync" :disabled="syncSyncing">
+                  {{ syncSyncing ? '同步中...' : '立即同步' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="syncStatus" class="setting-item">
+              <div class="sync-status" :class="syncStatusType">
+                {{ syncStatus }}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 使用说明页面 -->
         <div v-if="activeSection === 'help'" class="setting-section">
           <div class="section-title">快速上手</div>
@@ -530,9 +581,11 @@ interface AppSettings {
   notification_minutes_before: number
   window_size: string
   click_through: boolean
+  sync_enabled: boolean
+  sync_server_url: string
 }
 
-type SectionKey = 'appearance' | 'behavior' | 'tasks' | 'help' | 'contact' | 'about'
+type SectionKey = 'appearance' | 'behavior' | 'tasks' | 'sync' | 'help' | 'contact' | 'about'
 
 interface Section {
   name: string
@@ -557,6 +610,10 @@ const sections: Record<SectionKey, Section> = {
   tasks: { 
     name: '使用设置', 
     icon: '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M19 3H14.82C14.4 1.84 13.3 1 12 1C10.7 1 9.6 1.84 9.18 3H5C3.9 3 3 3.9 3 5V19C3 20.1 3.9 21 5 21H19C20.1 21 21 20.1 21 19V5C21 3.9 20.1 3 19 3M12 3C12.55 3 13 3.45 13 4C13 4.55 12.55 5 12 5C11.45 5 11 4.55 11 4C11 3.45 11.45 3 12 3M7 7H17V9H7V7M7 11H17V13H7V11M7 15H14V17H7V15Z" fill="currentColor"/></svg>' 
+  },
+  sync: {
+    name: '数据同步',
+    icon: '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4C7.58 4 4.01 7.58 4.01 12C4.01 16.42 7.58 20 12 20C15.73 20 18.84 17.45 19.73 14H17.65C16.83 16.33 14.61 18 12 18C8.68 18 6 15.32 6 12C6 8.68 8.68 6 12 6C13.66 6 15.14 6.69 16.22 7.78L13 11H20V4L17.65 6.35Z" fill="currentColor"/></svg>'
   },
   help: { 
     name: '使用说明', 
@@ -584,7 +641,9 @@ const settings = reactive<AppSettings>({
   enable_deadline_notification: false,
   notification_minutes_before: 30,
   window_size: 'medium',
-  click_through: false
+  click_through: false,
+  sync_enabled: false,
+  sync_server_url: ''
 })
 
 // 透明度的计算属性，确保始终为数字类型
@@ -718,7 +777,9 @@ async function saveSettingsImmediately() {
         ? parseInt(settings.notification_minutes_before)
         : settings.notification_minutes_before,
       window_size: settings.window_size,
-      click_through: Boolean(settings.click_through)
+      click_through: Boolean(settings.click_through),
+      sync_enabled: Boolean(settings.sync_enabled),
+      sync_server_url: settings.sync_server_url || ''
     }
     
     // 调用 Tauri 命令保存设置
@@ -834,7 +895,133 @@ async function openLogFile() {
   }
 }
 
+// ---- 同步相关 ----
 
+const syncTesting = ref(false)
+const syncSyncing = ref(false)
+const syncStatus = ref('')
+const syncStatusType = ref<'success' | 'error' | 'info'>('info')
+
+// 切换同步开关
+async function toggleSync() {
+  settings.sync_enabled = !settings.sync_enabled
+  await saveSettingsImmediately()
+  await invoke('emit_sync_config_changed', {
+    syncEnabled: settings.sync_enabled,
+    syncServerUrl: settings.sync_server_url || ''
+  })
+}
+
+// 服务器地址变更时即时保存
+async function onSyncUrlChange() {
+  await saveSettingsImmediately()
+  await invoke('emit_sync_config_changed', {
+    syncEnabled: settings.sync_enabled,
+    syncServerUrl: settings.sync_server_url || ''
+  })
+}
+
+// 测试连接
+async function testSyncConnection() {
+  const url = settings.sync_server_url.trim()
+  if (!url) {
+    syncStatus.value = '请输入服务器地址'
+    syncStatusType.value = 'error'
+    return
+  }
+
+  syncTesting.value = true
+  syncStatus.value = '正在测试连接...'
+  syncStatusType.value = 'info'
+
+  try {
+    const { testConnection } = await import('./sync')
+    const ok = await testConnection(url)
+    if (ok) {
+      syncStatus.value = '连接成功！服务器运行正常'
+      syncStatusType.value = 'success'
+    } else {
+      syncStatus.value = '连接失败，请检查服务器地址和端口'
+      syncStatusType.value = 'error'
+    }
+  } catch (err) {
+    syncStatus.value = '连接异常：' + (err instanceof Error ? err.message : String(err))
+    syncStatusType.value = 'error'
+  } finally {
+    syncTesting.value = false
+  }
+}
+
+// 手动同步
+async function manualSync() {
+  if (!settings.sync_server_url.trim()) {
+    syncStatus.value = '请先配置服务器地址'
+    syncStatusType.value = 'error'
+    return
+  }
+
+  syncSyncing.value = true
+  syncStatus.value = '正在同步数据...'
+  syncStatusType.value = 'info'
+
+  try {
+    // Import sync engine dynamically
+    const { pushAndPull, initSync } = await import('./sync')
+    initSync(true, settings.sync_server_url, () => {})
+
+    // Get current data from main window via invoke
+    const todoData = await invoke('load_todo_data_with_groups') as { todos: any[] }
+    const groupData = await invoke('load_group_data') as { groups: any[] }
+
+    const todos = todoData.todos.map((t: any) => ({
+      id: t.id, text: t.text, completed: t.completed,
+      createdAt: t.created_at, completedAt: t.completed_at,
+      deadline: t.deadline, order: t.order, groupId: t.group_id,
+      priority: t.priority ?? 0, updatedAt: t.updated_at ?? Math.floor(Date.now() / 1000),
+      isDeleted: t.is_deleted ?? false
+    }))
+
+    const groups = groupData.groups.map((g: any) => ({
+      id: g.id, name: g.name, order: g.order,
+      collapsed: g.collapsed, updatedAt: g.updated_at ?? Math.floor(Date.now() / 1000),
+      isDeleted: g.is_deleted ?? false
+    }))
+
+    const result = await pushAndPull(todos, groups, 0)
+    if (result) {
+      // 把合并后的数据保存回主窗口数据文件，主窗口立即生效
+      await invoke('save_todo_data_with_groups', {
+        todos: result.todos.map(t => ({
+          id: t.id, text: t.text, completed: t.completed,
+          created_at: t.createdAt, completed_at: t.completedAt ?? null,
+          deadline: t.deadline ?? null, order: t.order,
+          group_id: t.groupId, priority: t.priority, updated_at: t.updatedAt,
+          is_deleted: t.isDeleted ?? false
+        }))
+      })
+      await invoke('save_group_data', {
+        groups: result.groups.map(g => ({
+          id: g.id, name: g.name, order: g.order,
+          collapsed: g.collapsed, updated_at: g.updatedAt,
+          is_deleted: g.isDeleted ?? false
+        }))
+      })
+      // 通知主窗口刷新数据
+      await invoke('emit_data_synced')
+
+      syncStatus.value = `同步成功！共 ${result.todos.length} 个任务，${result.groups.length} 个分组`
+      syncStatusType.value = 'success'
+    } else {
+      syncStatus.value = '同步失败，请检查服务器连接'
+      syncStatusType.value = 'error'
+    }
+  } catch (err) {
+    syncStatus.value = '同步异常：' + (err instanceof Error ? err.message : String(err))
+    syncStatusType.value = 'error'
+  } finally {
+    syncSyncing.value = false
+  }
+}
 
 // 组件挂载时加载设置和版本信息
 onMounted(async () => {
@@ -2082,5 +2269,85 @@ body.dark-theme .size-label {
 
 body.dark-theme .size-label.active {
   color: #0a84ff;
+}
+
+/* 同步设置样式 */
+.text-input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 13px;
+  background: #fff;
+  color: #333;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.text-input:focus {
+  border-color: #007aff;
+  box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.15);
+}
+
+body.dark-theme .text-input {
+  background: #252627;
+  border-color: #444b4f;
+  color: #e7e9ed;
+}
+
+body.dark-theme .text-input:focus {
+  border-color: #0a84ff;
+}
+
+.sync-url-input {
+  min-width: 240px;
+}
+
+.sync-status {
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  width: 100%;
+}
+
+.sync-status.success {
+  background: rgba(52, 199, 89, 0.1);
+  color: #34c759;
+  border: 1px solid rgba(52, 199, 89, 0.3);
+}
+
+.sync-status.error {
+  background: rgba(255, 59, 48, 0.1);
+  color: #ff3b30;
+  border: 1px solid rgba(255, 59, 48, 0.3);
+}
+
+.sync-status.info {
+  background: rgba(0, 122, 255, 0.1);
+  color: #007aff;
+  border: 1px solid rgba(0, 122, 255, 0.3);
+}
+
+body.dark-theme .sync-status.success {
+  background: rgba(48, 209, 88, 0.15);
+  color: #30d158;
+  border-color: rgba(48, 209, 88, 0.3);
+}
+
+body.dark-theme .sync-status.error {
+  background: rgba(255, 69, 58, 0.15);
+  color: #ff453a;
+  border-color: rgba(255, 69, 58, 0.3);
+}
+
+body.dark-theme .sync-status.info {
+  background: rgba(10, 132, 255, 0.15);
+  color: #0a84ff;
+  border-color: rgba(10, 132, 255, 0.3);
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 </style>
