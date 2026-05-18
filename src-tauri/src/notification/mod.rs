@@ -17,14 +17,9 @@ impl NotificationManager {
     }
 
     /// 检查并发送截止时间通知
-    pub fn check_and_notify(&self) {
-        // 使用阻塞方式加载设置
-        let app_handle = self.app.clone();
-        let settings = tauri::async_runtime::block_on(async {
-            crate::data::load_app_settings(app_handle).await
-        });
-
-        let settings = match settings {
+    pub async fn check_and_notify(&self) {
+        // 异步加载设置
+        let settings = match crate::data::load_app_settings(self.app.clone()).await {
             Ok(s) => s,
             Err(e) => {
                 log::error!("加载设置失败: {}", e);
@@ -37,13 +32,8 @@ impl NotificationManager {
             return;
         }
 
-        // 使用阻塞方式加载待办事项数据
-        let app_handle = self.app.clone();
-        let todo_data = tauri::async_runtime::block_on(async {
-            crate::data::load_todo_data_with_groups(app_handle).await
-        });
-
-        let todo_data = match todo_data {
+        // 异步加载待办事项数据
+        let todo_data = match crate::data::load_todo_data_with_groups(self.app.clone()).await {
             Ok(data) => data,
             Err(e) => {
                 log::error!("加载待办事项数据失败: {}", e);

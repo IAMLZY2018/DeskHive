@@ -29,6 +29,12 @@ pub struct AppSettings {
     pub window_size: String, // 窗口尺寸：small | medium | large
     #[serde(default = "default_click_through")]
     pub click_through: bool, // 鼠标穿透
+    #[serde(default = "default_shortcut_toggle_drag")]
+    pub shortcut_toggle_drag: String,
+    #[serde(default = "default_shortcut_toggle_level")]
+    pub shortcut_toggle_level: String,
+    #[serde(default = "default_shortcut_toggle_click_through")]
+    pub shortcut_toggle_click_through: String,
 }
 
 impl Default for AppSettings {
@@ -48,6 +54,9 @@ impl Default for AppSettings {
             notification_minutes_before: 30,
             window_size: "medium".to_string(),
             click_through: false,
+            shortcut_toggle_drag: "Control+Shift+D".to_string(),
+            shortcut_toggle_level: "Control+Shift+L".to_string(),
+            shortcut_toggle_click_through: "Control+Shift+P".to_string(),
         }
     }
 }
@@ -99,4 +108,16 @@ pub fn default_window_size() -> String {
 
 pub fn default_click_through() -> bool {
     false
+}
+
+pub fn default_shortcut_toggle_drag() -> String {
+    "Control+Shift+D".to_string()
+}
+
+pub fn default_shortcut_toggle_level() -> String {
+    "Control+Shift+L".to_string()
+}
+
+pub fn default_shortcut_toggle_click_through() -> String {
+    "Control+Shift+P".to_string()
 }

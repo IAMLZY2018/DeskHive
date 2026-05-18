@@ -17,39 +17,7 @@ pub async fn toggle_main_window(app: tauri::AppHandle) -> Result<(), String> {
                 let settings = load_app_settings(app.clone()).await.unwrap_or_default();
                 let _ = window.set_focus();
                 
-                // 如果窗口层级是"置于桌面"，需要重新应用该设置
-                // 因为 show() 和 set_focus() 可能会改变窗口层级
-                if settings.window_level == "always_on_bottom" {
-                    #[cfg(target_os = "windows")]
-                    {
-                        use windows::Win32::Foundation::HWND;
-                        use windows::Win32::UI::WindowsAndMessaging::{
-                            SetWindowPos, HWND_BOTTOM, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
-                        };
-                        
-                        if let Ok(hwnd) = window.hwnd() {
-                            unsafe {
-                                let window_hwnd = HWND(hwnd.0 as _);
-                                let _ = SetWindowPos(
-                                    window_hwnd,
-                                    HWND_BOTTOM,
-                                    0, 0, 0, 0,
-                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-                                );
-                            }
-                        }
-                    }
-                }
-                // 重新应用鼠标穿透设置
-                let _ = set_click_through(&window, settings.click_through);
-            }
-            Err(_) => {
-                let _ = window.show();
-                // 始终获取焦点
-                let settings = load_app_settings(app.clone()).await.unwrap_or_default();
-                let _ = window.set_focus();
-                
-                // 如果窗口层级是"置于桌面"，需要重新应用该设置
+                // show() 和 set_focus() 可能会改变窗口层级，需要重新应用
                 if settings.window_level == "always_on_bottom" {
                     #[cfg(target_os = "windows")]
                     {
@@ -70,6 +38,75 @@ pub async fn toggle_main_window(app: tauri::AppHandle) -> Result<(), String> {
                             }
                         }
                     }
+                    let _ = window.set_always_on_top(false);
+                } else if settings.window_level == "always_on_top" {
+                    #[cfg(target_os = "windows")]
+                    {
+                        use windows::Win32::Foundation::HWND;
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
+                        };
+                        if let Ok(hwnd) = window.hwnd() {
+                            unsafe {
+                                let window_hwnd = HWND(hwnd.0 as _);
+                                let _ = SetWindowPos(
+                                    window_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                                );
+                            }
+                        }
+                    }
+                    let _ = window.set_always_on_top(true);
+                }
+                // 重新应用鼠标穿透设置
+                let _ = set_click_through(&window, settings.click_through);
+            }
+            Err(_) => {
+                let _ = window.show();
+                // 始终获取焦点
+                let settings = load_app_settings(app.clone()).await.unwrap_or_default();
+                let _ = window.set_focus();
+
+                // show() 和 set_focus() 可能会改变窗口层级，需要重新应用
+                if settings.window_level == "always_on_bottom" {
+                    #[cfg(target_os = "windows")]
+                    {
+                        use windows::Win32::Foundation::HWND;
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, HWND_BOTTOM, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
+                        };
+
+                        if let Ok(hwnd) = window.hwnd() {
+                            unsafe {
+                                let window_hwnd = HWND(hwnd.0 as _);
+                                let _ = SetWindowPos(
+                                    window_hwnd,
+                                    HWND_BOTTOM,
+                                    0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                                );
+                            }
+                        }
+                    }
+                    let _ = window.set_always_on_top(false);
+                } else if settings.window_level == "always_on_top" {
+                    #[cfg(target_os = "windows")]
+                    {
+                        use windows::Win32::Foundation::HWND;
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
+                        };
+                        if let Ok(hwnd) = window.hwnd() {
+                            unsafe {
+                                let window_hwnd = HWND(hwnd.0 as _);
+                                let _ = SetWindowPos(
+                                    window_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                                );
+                            }
+                        }
+                    }
+                    let _ = window.set_always_on_top(true);
                 }
                 // 重新应用鼠标穿透设置
                 let _ = set_click_through(&window, settings.click_through);
@@ -107,13 +144,16 @@ pub async fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
                     // 强制设置为前台窗口（获取焦点）
                     SetForegroundWindow(window_hwnd);
                     
-                    // 如果窗口层级是"置于桌面"，在获取焦点后重新应用该设置
+                    // 重新应用窗口层级（SetForegroundWindow/ShowWindow 可能改变层级）
                     if settings.window_level == "always_on_bottom" {
-                        // 不使用 SWP_NOACTIVATE，保持窗口激活状态
                         let _ = SetWindowPos(
-                            window_hwnd,
-                            HWND_BOTTOM,
-                            0, 0, 0, 0,
+                            window_hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE
+                        );
+                    } else if settings.window_level == "always_on_top" {
+                        use windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST;
+                        let _ = SetWindowPos(
+                            window_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                             SWP_NOMOVE | SWP_NOSIZE
                         );
                     }
@@ -151,7 +191,7 @@ pub async fn restore_from_tray(app: tauri::AppHandle) -> Result<(), String> {
         let settings = load_app_settings(app.clone()).await.unwrap_or_default();
         let _ = window.set_focus();
         
-        // 如果窗口层级是"置于桌面"，需要重新应用该设置
+        // show() 和 set_focus() 可能会改变窗口层级，需要重新应用
         if settings.window_level == "always_on_bottom" {
             #[cfg(target_os = "windows")]
             {
@@ -159,7 +199,7 @@ pub async fn restore_from_tray(app: tauri::AppHandle) -> Result<(), String> {
                 use windows::Win32::UI::WindowsAndMessaging::{
                     SetWindowPos, HWND_BOTTOM, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
                 };
-                
+
                 if let Ok(hwnd) = window.hwnd() {
                     unsafe {
                         let window_hwnd = HWND(hwnd.0 as _);
@@ -172,6 +212,25 @@ pub async fn restore_from_tray(app: tauri::AppHandle) -> Result<(), String> {
                     }
                 }
             }
+            let _ = window.set_always_on_top(false);
+        } else if settings.window_level == "always_on_top" {
+            #[cfg(target_os = "windows")]
+            {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
+                };
+                if let Ok(hwnd) = window.hwnd() {
+                    unsafe {
+                        let window_hwnd = HWND(hwnd.0 as _);
+                        let _ = SetWindowPos(
+                            window_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                        );
+                    }
+                }
+            }
+            let _ = window.set_always_on_top(true);
         }
         // 重新应用鼠标穿透设置
         let _ = set_click_through(&window, settings.click_through);

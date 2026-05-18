@@ -312,6 +312,43 @@ fn is_single_instance() -> bool {
     }
 }
 
+// Tauri 命令：开始录制快捷键（仅注销指定快捷键）
+#[tauri::command]
+async fn start_hotkey_recording(app: tauri::AppHandle, action: String) -> Result<(), String> {
+    let settings = load_app_settings(app.clone()).await?;
+    let old = match action.as_str() {
+        "drag" => &settings.shortcut_toggle_drag,
+        "level" => &settings.shortcut_toggle_level,
+        "click_through" => &settings.shortcut_toggle_click_through,
+        _ => return Err(format!("未知快捷键类型: {}", action)),
+    };
+    system::hotkey::unregister_single(&app, old);
+    log::info!("录制快捷键 {}，已注销旧快捷键: {}", action, old);
+    Ok(())
+}
+
+// Tauri 命令：停止录制快捷键（注册新快捷键并持久化）
+#[tauri::command]
+async fn stop_hotkey_recording(
+    app: tauri::AppHandle,
+    action: String,
+    shortcut: String,
+) -> Result<(), String> {
+    // 注册新快捷键（失败时通过 ? 将错误返回给前端）
+    system::hotkey::register_single(&app, &action, &shortcut)?;
+    // 更新设置并持久化
+    let mut settings = load_app_settings(app.clone()).await?;
+    match action.as_str() {
+        "drag" => settings.shortcut_toggle_drag = shortcut.clone(),
+        "level" => settings.shortcut_toggle_level = shortcut.clone(),
+        "click_through" => settings.shortcut_toggle_click_through = shortcut.clone(),
+        _ => return Err(format!("未知快捷键类型: {}", action)),
+    };
+    save_app_settings(app, settings).await?;
+    log::info!("快捷键 {} 录制完成: {}", action, shortcut);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 检查是否已经有一个实例在运行
@@ -350,6 +387,16 @@ pub fn run() {
     
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    use tauri_plugin_global_shortcut::ShortcutState;
+                    if event.state == ShortcutState::Pressed {
+                        system::hotkey::dispatch(app, shortcut.mods, shortcut.key);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             // 数据相关命令
             save_todo_data, 
@@ -385,7 +432,9 @@ pub fn run() {
             emit_priority_color_changed,
             test_notification,
             open_log_file,
-            get_log_path
+            get_log_path,
+            start_hotkey_recording,
+            stop_hotkey_recording
         ])
         .setup(|app| {
             // 初始化日志系统 - 保存到应用数据目录
@@ -426,7 +475,7 @@ pub fn run() {
                     if !NOTIFICATION_THREAD_RUNNING.load(Ordering::SeqCst) {
                         break;
                     }
-                    notification_manager.check_and_notify();
+                    notification_manager.check_and_notify().await;
                 }
                 log::info!("通知检查线程已退出");
             });
@@ -436,11 +485,20 @@ pub fn run() {
                 // 同步加载并应用保存的设置和位置（在显示窗口之前）
                 let app_handle = app.handle().clone();
                 let window_clone = window.clone();
-                
+
                 // 先加载应用设置，用于后续应用透明度
                 let loaded_settings = tauri::async_runtime::block_on(async {
                     load_app_settings(app_handle.clone()).await.ok()
                 });
+
+                // 注册全局快捷键（从这里获取用户自定义的快捷键配置）
+                if let Some(ref settings) = loaded_settings {
+                    system::hotkey::reload_all(app.handle(), settings);
+                } else {
+                    // 设置加载失败，使用默认快捷键
+                    let defaults = crate::models::AppSettings::default();
+                    system::hotkey::reload_all(app.handle(), &defaults);
+                }
                 
                 // 使用阻塞调用确保在显示窗口前完成位置设置
                 tauri::async_runtime::block_on(async {
@@ -537,6 +595,25 @@ pub fn run() {
                         // 应用窗口层级
                         match window_level.as_str() {
                             "always_on_top" => {
+                                #[cfg(target_os = "windows")]
+                                {
+                                    use windows::Win32::Foundation::HWND;
+                                    use windows::Win32::UI::WindowsAndMessaging::{
+                                        SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
+                                    };
+
+                                    if let Ok(hwnd) = window_for_settings.hwnd() {
+                                        unsafe {
+                                            let window_hwnd = HWND(hwnd.0 as _);
+                                            let _ = SetWindowPos(
+                                                window_hwnd,
+                                                HWND_TOPMOST,
+                                                0, 0, 0, 0,
+                                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                                            );
+                                        }
+                                    }
+                                }
                                 let _ = window_for_settings.set_always_on_top(true);
                                 println!("应用窗口层级: 置于顶层");
                             },
