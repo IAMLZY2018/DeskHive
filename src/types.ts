@@ -39,4 +39,8 @@ export interface AppSettings {
   enable_deadline_notification: boolean;
   notification_minutes_before: number;
   window_size: string; // 'small' | 'medium' | 'large'
+  click_through: boolean; // 鼠标穿透
+  shortcut_toggle_drag: string;
+  shortcut_toggle_level: string;
+  shortcut_toggle_click_through: string;
 }

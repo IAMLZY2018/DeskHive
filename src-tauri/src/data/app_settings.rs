@@ -5,6 +5,7 @@ use tauri::{Manager, Emitter};
 use crate::models::AppSettings;
 use crate::system::auto_start::set_auto_start;
 use crate::window::opacity::set_window_opacity;
+use crate::window::click_through::set_click_through;
 
 // 获取数据目录路径
 fn get_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -61,9 +62,6 @@ pub async fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> 
     
     // 应用设置到主窗口（设置窗口保持不透明）
     if let Some(main_window) = app.get_webview_window("main") {
-        // 设置透明度（只应用于主窗口）
-        let _ = set_window_opacity(&main_window, settings.opacity);
-        
         // 应用窗口尺寸
         let (width, height) = match settings.window_size.as_str() {
             "x-small" => (260, 380),  // 最小
@@ -84,7 +82,28 @@ pub async fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> 
         // 设置窗口层级 - 与托盘菜单功能保持一致
         match settings.window_level.as_str() {
             "always_on_top" => {
-                // 置于顶层：使用 set_always_on_top
+                // 使用原始 SetWindowPos(HWND_TOPMOST) 改变 Z-order，
+                // 然后 set_always_on_top 设置 WS_EX_TOPMOST 样式
+                // 两者都需要，因为 set_always_on_top 内部可能用 SWP_NOZORDER 导致 Z-order 不变
+                #[cfg(target_os = "windows")]
+                {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE
+                    };
+
+                    if let Ok(hwnd) = main_window.hwnd() {
+                        unsafe {
+                            let window_hwnd = HWND(hwnd.0 as _);
+                            let _ = SetWindowPos(
+                                window_hwnd,
+                                HWND_TOPMOST,
+                                0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                            );
+                        }
+                    }
+                }
                 let _ = main_window.set_always_on_top(true);
             },
             "always_on_bottom" => {
@@ -116,11 +135,21 @@ pub async fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> 
                 let _ = main_window.set_always_on_top(false);
             }
         }
-        
+
+        // 设置透明度（必须在窗口层级之后，因为层级切换可能重置窗口属性）
+        let _ = set_window_opacity(&main_window, settings.opacity);
+
+        // 通知前端窗口层级变化
+        let _ = main_window.emit("window-level-changed", settings.window_level.clone());
         // 通知前端更新拖动设置
         let _ = main_window.emit("drag-setting-changed", settings.disable_drag);
+
+        // 应用鼠标穿透设置
+        let _ = set_click_through(&main_window, settings.click_through);
+        // 通知前端鼠标穿透状态变化
+        let _ = main_window.emit("click-through-changed", settings.click_through);
     }
-    
+
     Ok(())
 }
 
@@ -147,6 +176,10 @@ pub async fn load_app_settings(app: tauri::AppHandle) -> Result<AppSettings, Str
             enable_deadline_notification: false,
             notification_minutes_before: 30,
             window_size: "medium".to_string(),
+            click_through: false,
+            shortcut_toggle_drag: "Control+Shift+D".to_string(),
+            shortcut_toggle_level: "Control+Shift+L".to_string(),
+            shortcut_toggle_click_through: "Control+Shift+P".to_string(),
         });
     }
     

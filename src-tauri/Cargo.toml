@@ -21,16 +21,16 @@ tauri-build = { version = "2.3.1", features = [] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.7.0", features = ["tray-icon"] }
+tauri = { version = ">=2.7.0, <2.8.0", features = ["tray-icon"] }
 tauri-plugin-log = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-global-shortcut = ">=2.0.0, <2.3.0"
+# 锁定 tauri 生态版本，防止被全局快捷键插件连带升级导致不兼容
+tauri-runtime = ">=2.7.0, <2.8.0"
+tauri-runtime-wry = ">=2.7.0, <2.8.0"
+wry = ">=0.52.0, <0.53.0"
 windows = { version = "0.48", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Registry", "Win32_System_Threading", "Win32_Security", "Win32_Media_Audio"] }
 tokio = { version = "1", features = ["time"] }
 raw-window-handle = "0.6"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.0", features = ["v4"] }
-
-# Patch tao to fix flush_paint_messages assertion panic on Windows
-# See: https://github.com/tauri-apps/tao/issues/1140
-[patch.crates-io]
-tao = { path = "./patches/tao-0.34.1" }

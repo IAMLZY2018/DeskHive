@@ -166,6 +166,19 @@
                 </div>
               </div>
             </div>
+            <div class="setting-item">
+              <div>
+                <div class="setting-label">鼠标穿透</div>
+                <div class="setting-description">开启后鼠标可穿透窗口点击到下层内容</div>
+              </div>
+              <div class="setting-control">
+                <div
+                  class="toggle-switch"
+                  :class="{ active: settings.click_through }"
+                  @click="settings.click_through = !settings.click_through"
+                ></div>
+              </div>
+            </div>
           </div>
 
           <div class="section-title" style="margin-top: 24px;">启动行为</div>
@@ -184,6 +197,56 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- 快捷键设置 -->
+        <div v-if="activeSection === 'shortcuts'" class="setting-section">
+          <div class="section-title">全局快捷键</div>
+          <div class="setting-group">
+            <div class="setting-item">
+              <div>
+                <div class="setting-label">拖动开关</div>
+                <div class="setting-description">切换窗口拖动禁用/启用</div>
+              </div>
+              <div class="setting-control">
+                <span v-if="recordingTarget !== 'drag'" class="shortcut-key" @click="startRecording('drag')" title="点击修改快捷键">
+                  {{ formatShortcutDisplay(settings.shortcut_toggle_drag) }}
+                </span>
+                <span v-else class="shortcut-recording" @click.stop>请按下新快捷键…</span>
+              </div>
+            </div>
+            <div class="setting-item">
+              <div>
+                <div class="setting-label">窗口层级切换</div>
+                <div class="setting-description">在置于顶层和置于桌面之间切换</div>
+              </div>
+              <div class="setting-control">
+                <span v-if="recordingTarget !== 'level'" class="shortcut-key" @click="startRecording('level')" title="点击修改快捷键">
+                  {{ formatShortcutDisplay(settings.shortcut_toggle_level) }}
+                </span>
+                <span v-else class="shortcut-recording" @click.stop>请按下新快捷键…</span>
+              </div>
+            </div>
+            <div class="setting-item">
+              <div>
+                <div class="setting-label">鼠标穿透开关</div>
+                <div class="setting-description">切换鼠标穿透窗口的能力</div>
+              </div>
+              <div class="setting-control">
+                <span v-if="recordingTarget !== 'click_through'" class="shortcut-key" @click="startRecording('click_through')" title="点击修改快捷键">
+                  {{ formatShortcutDisplay(settings.shortcut_toggle_click_through) }}
+                </span>
+                <span v-else class="shortcut-recording" @click.stop>请按下新快捷键…</span>
+              </div>
+            </div>
+          </div>
+          <!-- 隐藏 input 用于可靠捕获按键 -->
+          <input
+            v-if="recordingTarget"
+            ref="shortcutInputRef"
+            class="shortcut-capture-input"
+            @keydown="onRecordingKeydown"
+          />
         </div>
 
         <!-- 使用设置 -->
@@ -500,9 +563,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, type Ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { listen } from '@tauri-apps/api/event'
 
 interface AppSettings {
   opacity: number
@@ -516,9 +580,13 @@ interface AppSettings {
   enable_deadline_notification: boolean
   notification_minutes_before: number
   window_size: string
+  click_through: boolean
+  shortcut_toggle_drag: string
+  shortcut_toggle_level: string
+  shortcut_toggle_click_through: string
 }
 
-type SectionKey = 'appearance' | 'behavior' | 'tasks' | 'help' | 'contact' | 'about'
+type SectionKey = 'appearance' | 'behavior' | 'shortcuts' | 'tasks' | 'help' | 'contact' | 'about'
 
 interface Section {
   name: string
@@ -536,11 +604,15 @@ const sections: Record<SectionKey, Section> = {
     name: '外观', 
     icon: '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C11.5 2 11 2.19 10.59 2.59L2.59 10.59C1.8 11.37 1.8 12.63 2.59 13.41L10.59 21.41C11.37 22.2 12.63 22.2 13.41 21.41L21.41 13.41C22.2 12.63 22.2 11.37 21.41 10.59L13.41 2.59C13 2.19 12.5 2 12 2M12 4L20 12L12 20L4 12L12 4M12 6C9.79 6 8 7.79 8 10C8 12.21 9.79 14 12 14C14.21 14 16 12.21 16 10C16 7.79 14.21 6 12 6Z" fill="currentColor"/></svg>' 
   },
-  behavior: { 
-    name: '行为', 
-    icon: '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M13 2.03V2.05L13 4.05C17.39 4.59 20.5 8.58 19.96 12.97C19.5 16.61 16.64 19.5 13 19.93V21.93C18.5 21.38 22.5 16.5 21.95 11C21.5 6.25 17.73 2.5 13 2.03M11 2.06C9.05 2.25 7.19 3 5.67 4.26L7.1 5.74C8.22 4.84 9.57 4.26 11 4.06V2.06M4.26 5.67C3 7.19 2.25 9.04 2.05 11H4.05C4.24 9.58 4.8 8.23 5.69 7.1L4.26 5.67M2.06 13C2.26 14.96 3.03 16.81 4.27 18.33L5.69 16.9C4.81 15.77 4.24 14.42 4.06 13H2.06M7.1 18.37L5.67 19.74C7.18 21 9.04 21.79 11 22V20C9.58 19.82 8.23 19.25 7.1 18.37M12.5 7V12.25L17 14.92L16.25 16.15L11 13V7H12.5Z" fill="currentColor"/></svg>' 
+  behavior: {
+    name: '行为',
+    icon: '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M13 2.03V2.05L13 4.05C17.39 4.59 20.5 8.58 19.96 12.97C19.5 16.61 16.64 19.5 13 19.93V21.93C18.5 21.38 22.5 16.5 21.95 11C21.5 6.25 17.73 2.5 13 2.03M11 2.06C9.05 2.25 7.19 3 5.67 4.26L7.1 5.74C8.22 4.84 9.57 4.26 11 4.06V2.06M4.26 5.67C3 7.19 2.25 9.04 2.05 11H4.05C4.24 9.58 4.8 8.23 5.69 7.1L4.26 5.67M2.06 13C2.26 14.96 3.03 16.81 4.27 18.33L5.69 16.9C4.81 15.77 4.24 14.42 4.06 13H2.06M7.1 18.37L5.67 19.74C7.18 21 9.04 21.79 11 22V20C9.58 19.82 8.23 19.25 7.1 18.37M12.5 7V12.25L17 14.92L16.25 16.15L11 13V7H12.5Z" fill="currentColor"/></svg>'
   },
-  tasks: { 
+  shortcuts: {
+    name: '快捷键',
+    icon: '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 7C4 5.9 4.9 5 6 5H8V7H6V17H8V19H6C4.9 19 4 18.1 4 17V7M16 5H18C19.1 5 20 5.9 20 7V17C20 18.1 19.1 19 18 19H16V17H18V7H16V5M11 7H13V9H11V11H13V13H11V15H13V17H11C9.9 17 9 16.1 9 15V9C9 7.9 9.9 7 11 7Z" fill="currentColor"/></svg>'
+  },
+  tasks: {
     name: '使用设置', 
     icon: '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M19 3H14.82C14.4 1.84 13.3 1 12 1C10.7 1 9.6 1.84 9.18 3H5C3.9 3 3 3.9 3 5V19C3 20.1 3.9 21 5 21H19C20.1 21 21 20.1 21 19V5C21 3.9 20.1 3 19 3M12 3C12.55 3 13 3.45 13 4C13 4.55 12.55 5 12 5C11.45 5 11 4.55 11 4C11 3.45 11.45 3 12 3M7 7H17V9H7V7M7 11H17V13H7V11M7 15H14V17H7V15Z" fill="currentColor"/></svg>' 
   },
@@ -569,8 +641,93 @@ const settings = reactive<AppSettings>({
   timeline_deadline_priority: true,
   enable_deadline_notification: false,
   notification_minutes_before: 30,
-  window_size: 'medium'
+  window_size: 'medium',
+  click_through: false,
+  shortcut_toggle_drag: 'Control+Shift+D',
+  shortcut_toggle_level: 'Control+Shift+L',
+  shortcut_toggle_click_through: 'Control+Shift+P'
 })
+
+// 快捷键录制状态
+const recordingTarget = ref<string | null>(null)
+const shortcutInputRef = ref<HTMLInputElement | null>(null)
+
+function formatShortcutDisplay(shortcut: string): string {
+  return shortcut.replace('Control', 'Ctrl')
+}
+
+function cancelRecording() {
+  recordingTarget.value = null
+  isExternalUpdate = false
+}
+
+async function startRecording(action: string) {
+  recordingTarget.value = action
+  isExternalUpdate = true
+  try {
+    await invoke('start_hotkey_recording', { action })
+    await nextTick()
+    // 聚焦隐藏 input，确保能收到 keydown 事件
+    shortcutInputRef.value?.focus()
+    console.log('[热键录制] 开始:', action, 'activeElement:', document.activeElement?.tagName)
+  } catch (e) {
+    console.error('[热键录制] 开始失败:', e)
+    cancelRecording()
+  }
+}
+
+function processRecordedKey(e: KeyboardEvent) {
+  const modKeys = ['ControlLeft','ShiftLeft','AltLeft','MetaLeft','ControlRight','ShiftRight','AltRight','MetaRight']
+  if (modKeys.includes(e.code)) return
+
+  const mods: string[] = []
+  if (e.ctrlKey) mods.push('Control')
+  if (e.shiftKey) mods.push('Shift')
+  if (e.altKey) mods.push('Alt')
+  const key = e.code.startsWith('Key') ? e.code.slice(3) : e.code
+  const shortcut = mods.length ? `${mods.join('+')}+${key}` : key
+  console.log('[热键录制] 捕获:', shortcut)
+  stopRecording(shortcut)
+}
+
+// 主力：隐藏 input 上的 keydown
+function onRecordingKeydown(e: KeyboardEvent) {
+  if (!recordingTarget.value) return
+  console.log('[热键录制] input keydown:', e.code)
+  e.preventDefault()
+  e.stopPropagation()
+  processRecordedKey(e)
+}
+
+// 兜底：document 上的 keydown
+function onDocumentKeydown(e: KeyboardEvent) {
+  if (!recordingTarget.value) return
+  // 如果 input 已聚焦，由 input 事件处理，document 不重复处理
+  if (document.activeElement === shortcutInputRef.value) return
+  console.log('[热键录制] document keydown (fallback):', e.code)
+  e.preventDefault()
+  processRecordedKey(e)
+}
+
+async function stopRecording(shortcut: string) {
+  const action = recordingTarget.value
+  if (!action) return
+  recordingTarget.value = null
+  try {
+    console.log('[热键录制] 保存:', action, shortcut)
+    await invoke('stop_hotkey_recording', { action, shortcut })
+    const fieldMap: Record<string, string> = {
+      drag: 'shortcut_toggle_drag',
+      level: 'shortcut_toggle_level',
+      click_through: 'shortcut_toggle_click_through',
+    }
+    ;(settings as any)[fieldMap[action]] = shortcut
+  } catch (e) {
+    console.error('[热键录制] 保存失败:', e)
+  } finally {
+    isExternalUpdate = false
+  }
+}
 
 // 透明度的计算属性，确保始终为数字类型
 const opacityValue = computed({
@@ -645,7 +802,8 @@ async function applyWindowLevel() {
       theme: settings.theme,
       priority_color: settings.priority_color,
       window_level: settings.window_level,
-      window_size: settings.window_size
+      window_size: settings.window_size,
+      click_through: settings.click_through
     }
     await invoke('save_app_settings', { settings: tempSettings })
   } catch (error) {
@@ -664,7 +822,8 @@ async function applyWindowSize() {
       theme: settings.theme,
       priority_color: settings.priority_color,
       window_level: settings.window_level,
-      window_size: settings.window_size
+      window_size: settings.window_size,
+      click_through: settings.click_through
     }
     await invoke('save_app_settings', { settings: tempSettings })
   } catch (error) {
@@ -697,10 +856,14 @@ async function saveSettingsImmediately() {
       window_level: settings.window_level,
       timeline_deadline_priority: Boolean(settings.timeline_deadline_priority),
       enable_deadline_notification: Boolean(settings.enable_deadline_notification),
-      notification_minutes_before: typeof settings.notification_minutes_before === 'string' 
-        ? parseInt(settings.notification_minutes_before) 
+      notification_minutes_before: typeof settings.notification_minutes_before === 'string'
+        ? parseInt(settings.notification_minutes_before)
         : settings.notification_minutes_before,
-      window_size: settings.window_size
+      window_size: settings.window_size,
+      click_through: Boolean(settings.click_through),
+      shortcut_toggle_drag: settings.shortcut_toggle_drag,
+      shortcut_toggle_level: settings.shortcut_toggle_level,
+      shortcut_toggle_click_through: settings.shortcut_toggle_click_through
     }
     
     // 调用 Tauri 命令保存设置
@@ -718,7 +881,10 @@ async function saveSettingsImmediately() {
 
 // 监听设置变化，自动保存
 let saveTimeout: number | null = null
+// 标记是否由外部事件（快捷键）触发，避免循环保存
+let isExternalUpdate = false
 watch(settings, () => {
+  if (isExternalUpdate) return
   // 防抖：延迟500ms保存，避免频繁保存
   if (saveTimeout) {
     clearTimeout(saveTimeout)
@@ -818,20 +984,45 @@ async function openLogFile() {
 
 
 
+// 事件监听清理句柄
+const unlisteners: Array<() => void> = []
+
 // 组件挂载时加载设置和版本信息
 onMounted(async () => {
   await Promise.all([
     loadSettings(),
     loadAppVersion()
   ])
+
+  // 监听外部设置变更（快捷键），实时同步到设置页面
+  const unlisten1 = await listen('drag-setting-changed', (event) => {
+    isExternalUpdate = true
+    settings.disable_drag = event.payload as boolean
+    nextTick(() => { isExternalUpdate = false })
+  })
+  const unlisten2 = await listen('window-level-changed', (event) => {
+    isExternalUpdate = true
+    settings.window_level = event.payload as string
+    nextTick(() => { isExternalUpdate = false })
+  })
+  const unlisten3 = await listen('click-through-changed', (event) => {
+    isExternalUpdate = true
+    settings.click_through = event.payload as boolean
+    nextTick(() => { isExternalUpdate = false })
+  })
+  unlisteners.push(unlisten1, unlisten2, unlisten3)
+  document.addEventListener('keydown', onDocumentKeydown)
 })
 
-// 组件卸载时清理定时器
+// 组件卸载时清理定时器和事件监听
 onUnmounted(() => {
+  cancelRecording()
   if (saveTimeout) {
     clearTimeout(saveTimeout)
     saveTimeout = null
   }
+  unlisteners.forEach(fn => fn())
+  document.removeEventListener('keydown', onDocumentKeydown)
 })
 
 </script>
@@ -1081,6 +1272,49 @@ onUnmounted(() => {
 .setting-control {
   display: flex;
   align-items: center;
+}
+
+.shortcut-key {
+  display: inline-block;
+  padding: 4px 10px;
+  border: 1px solid #dadce0;
+  border-radius: 4px;
+  background: #f1f3f4;
+  font-size: 12px;
+  font-family: monospace;
+  color: #3c4043;
+  cursor: pointer;
+  transition: all 0.15s;
+  user-select: none;
+}
+.shortcut-key:hover {
+  background: #e8eaed;
+  border-color: #bdc1c6;
+}
+
+.shortcut-recording {
+  display: inline-block;
+  padding: 4px 12px;
+  border: 1px dashed #e37400;
+  border-radius: 4px;
+  background: #fef7e0;
+  font-size: 12px;
+  color: #e37400;
+  animation: recording-pulse 1s ease-in-out infinite;
+}
+@keyframes recording-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.shortcut-capture-input {
+  position: fixed;
+  top: -100px;
+  left: -100px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .toggle-switch {
@@ -1557,6 +1791,21 @@ body.dark-theme .theme-toggle-switch.theme-dark .light-label {
 
 body.dark-theme .theme-toggle-switch.theme-dark .dark-label {
   color: #60a5fa;
+}
+
+body.dark-theme .shortcut-key {
+  background: #2d2d2d;
+  border-color: #555;
+  color: #e8eaed;
+}
+body.dark-theme .shortcut-key:hover {
+  background: #3d3d3d;
+  border-color: #777;
+}
+body.dark-theme .shortcut-recording {
+  background: #3d3520;
+  border-color: #e37400;
+  color: #f9ab00;
 }
 
 body.dark-theme .range-value {

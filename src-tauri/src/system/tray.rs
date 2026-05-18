@@ -10,7 +10,7 @@ pub fn create_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let reset_position = MenuItemBuilder::with_id("reset_position", "重置窗口位置").build(app)?;
     let settings = MenuItemBuilder::with_id("settings", "设置").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
-    
+
     let menu = MenuBuilder::new(app)
         .items(&[&show, &reset_position, &settings, &quit])
         .build()?;
@@ -32,7 +32,7 @@ pub fn create_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 _ => {}
             }
         })
-        .on_menu_event(|app, event| {
+        .on_menu_event(move |app, event| {
             match event.id().as_ref() {
                 "show" => {
                     let app_handle = app.clone();
